@@ -627,6 +627,40 @@ test("serve: 검색과 결과에서 누른 귀속 요청을 검색 기록에 남
   );
 });
 
+test("serve: 목록과 세션 구조 열람을 검색 기록에 한 줄씩 남기고 source=llm은 구분한다", async () => {
+  const a = sessionFile("a.jsonl", convLine(U(1), null, "needle one"));
+  const b = sessionFile("b.jsonl", convLine(U(2), null, "needle two"));
+  const events: Record<string, unknown>[] = [];
+  const log: SearchLog = { record: (e) => void events.push({ ...e }) };
+  await withSearchServer(
+    [a, b],
+    async (base) => {
+      const list = (await (await fetch(`${base}/api/sessions`)).json()) as {
+        id: string;
+      }[];
+      const id = list[0]!.id;
+      assert.equal((await fetch(`${base}/api/session/${id}/index`)).status, 200);
+      assert.equal((await fetch(`${base}/api/sessions?source=llm`)).status, 200);
+      assert.equal(
+        (await fetch(`${base}/api/session/${id}/index?source=llm`)).status,
+        200,
+      );
+      assert.equal((await fetch(`${base}/api/sessions?source=x`)).status, 400);
+      assert.equal((await fetch(`${base}/api/session/nope/index`)).status, 404);
+      // 서버 준비 확인용 검색 줄은 뺀다
+      const seen = events.filter((e) => e.kind === "list" || e.kind === "view");
+      assert.deepEqual(seen, [
+        { kind: "list", sessionCount: 2 },
+        { kind: "view", sessionId: id },
+        { kind: "list", sessionCount: 2, source: "llm" },
+        { kind: "view", sessionId: id, source: "llm" },
+      ]);
+    },
+    undefined,
+    log,
+  );
+});
+
 test("serve: 이게 답과 못 찾았다를 검색에 이어 기록하고 순위·위치·표시 목록은 서버가 채운다", async () => {
   const a = sessionFile(
     "a.jsonl",
@@ -1054,7 +1088,7 @@ test("FileSearchLog: 소유자만 읽는 JSONL에 한 줄씩 덧붙인다", () =
   const lines = readFileSync(log.filePath, "utf8").trimEnd().split("\n");
   const parsed = lines.map((l) => JSON.parse(l) as SearchLogEvent);
   assert.deepEqual(
-    parsed.map((e) => e.query),
+    parsed.map((e) => (e.kind === "open" ? e.query : null)),
     ["q", "q2"],
   );
   assert.match(parsed[0]!.at, /^\d{4}-\d{2}-\d{2}T/);

@@ -81,6 +81,18 @@ export type SearchLogEvent = (
       readonly matchCount: number;
     }
   | {
+      /** 세션 목록 화면이 목록을 받아 갔다. 검색어·세션 내용은 담지 않는다 */
+      readonly kind: "list";
+      readonly at: string;
+      readonly sessionCount: number;
+    }
+  | {
+      /** 세션 하나의 구조 화면이 구조(`/index`)를 받아 갔다. 검색 결과에서 눌러 온 이동과 새로 고침을 가르지 못한다 */
+      readonly kind: "view";
+      readonly at: string;
+      readonly sessionId: string;
+    }
+  | {
       /** "못 찾았다" 뒤에 고른 이유. 사용자의 자기 판단이다 */
       readonly kind: "notfound-reason";
       readonly at: string;
