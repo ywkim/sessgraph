@@ -316,7 +316,14 @@ export function createRequestHandler(
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
 
     if (url.pathname === "/api/sessions") {
+      const source = validSource(url, res);
+      if (source === null) return;
       sendJson(res, 200, [...registry.values()].map(summaryOf));
+      searchLog?.record({
+        ...source,
+        kind: "list",
+        sessionCount: registry.size,
+      });
       return;
     }
 
@@ -501,7 +508,10 @@ export function createRequestHandler(
     const { index, nodes } = fresh.state;
 
     if (rest === "/index") {
+      const source = validSource(url, res);
+      if (source === null) return;
       sendJson(res, 200, index);
+      searchLog?.record({ ...source, kind: "view", sessionId: entry.id });
       return;
     }
 
