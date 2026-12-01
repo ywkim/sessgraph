@@ -319,7 +319,11 @@ export function createRequestHandler(
       const source = validSource(url, res);
       if (source === null) return;
       sendJson(res, 200, [...registry.values()].map(summaryOf));
-      searchLog?.record({ ...source, kind: "list", sessionCount: registry.size });
+      searchLog?.record({
+        ...source,
+        kind: "list",
+        sessionCount: registry.size,
+      });
       return;
     }
 

@@ -639,8 +639,14 @@ test("serve: 목록과 세션 구조 열람을 검색 기록에 한 줄씩 남�
         id: string;
       }[];
       const id = list[0]!.id;
-      assert.equal((await fetch(`${base}/api/session/${id}/index`)).status, 200);
-      assert.equal((await fetch(`${base}/api/sessions?source=llm`)).status, 200);
+      assert.equal(
+        (await fetch(`${base}/api/session/${id}/index`)).status,
+        200,
+      );
+      assert.equal(
+        (await fetch(`${base}/api/sessions?source=llm`)).status,
+        200,
+      );
       assert.equal(
         (await fetch(`${base}/api/session/${id}/index?source=llm`)).status,
         200,
