@@ -25,12 +25,22 @@ const TARGET_SELECTORS: readonly (readonly [
   ["search-feedback", ".feedback-btn"],
 ];
 
-/** 클릭한 요소에서 가장 가까운 알려진 영역의 종류. 어디에도 안 맞으면 `other` */
-export function classifyTarget(
-  closest: (selector: string) => unknown,
-): UiTarget {
-  for (const [target, selector] of TARGET_SELECTORS) {
-    if (closest(selector)) return target;
+/** `classifyTarget`이 보는 요소의 최소 모양(시험에서 DOM 없이 흉내 낸다) */
+export interface ClickableLike {
+  matches(selector: string): boolean;
+  readonly parentElement: ClickableLike | null;
+}
+
+/**
+ * 클릭한 요소에서 조상 방향으로 올라가며 가장 가까운 알려진 영역의 종류를 고른다.
+ * 일치 줄(`.search-match-row`) 안에 "이게 답" 버튼(`.feedback-btn`)이 나란히 있어,
+ * 선택자 순서로 고르면 버튼 클릭이 일치 줄로 기록된다. 어디에도 안 맞으면 `other`.
+ */
+export function classifyTarget(start: ClickableLike | null): UiTarget {
+  for (let el = start; el !== null; el = el.parentElement) {
+    for (const [target, selector] of TARGET_SELECTORS) {
+      if (el.matches(selector)) return target;
+    }
   }
   return "other";
 }
@@ -77,7 +87,7 @@ export function installClickLog(
       const start = e.target instanceof Element ? e.target : null;
       const closest = (selector: string): Element | null =>
         start?.closest(selector) ?? null;
-      const target = classifyTarget(closest);
+      const target = classifyTarget(start);
 
       let item: UiClickEvent | null = null;
       if (target === "session-item") {
