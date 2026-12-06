@@ -46,6 +46,7 @@ import {
   type FilterInput,
 } from "./search-filters.js";
 import { mountSearchForm } from "./search-form.js";
+import { installClickLog } from "./ui-click-log.js";
 
 // 레인 렌더링 개수 상한 — 실측(scripts/measure-branch-structure.mjs)에서
 // laneDepth<=4가 세션의 68%를 덮는다. 그 이상(p90=10, max=41)은 컬럼을
@@ -217,6 +218,10 @@ class HttpError extends Error {
   }
 }
 
+/** 세션 목록이 그려진 시각(`performance.now()`). 목록 화면이 아니면 null (화면 클릭 기록의 `msSinceList` 기준) */
+let sessionListShownAt: number | null = null;
+installClickLog(document, window, () => sessionListShownAt);
+
 void main();
 
 async function main(): Promise<void> {
@@ -349,6 +354,7 @@ function renderSessionList(sessions: readonly SessionSummary[]): void {
     list.append(item);
   }
   timelineEl.append(list);
+  sessionListShownAt = performance.now();
 }
 
 async function openSession(
@@ -356,6 +362,7 @@ async function openSession(
   sessions: readonly SessionSummary[],
 ): Promise<void> {
   currentSessionId = session.id;
+  sessionListShownAt = null;
   knownSessions = sessions;
   revealedUuid = null;
   discardPendingSearch();

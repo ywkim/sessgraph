@@ -667,6 +667,83 @@ test("serve: 목록과 세션 구조 열람을 검색 기록에 한 줄씩 남�
   );
 });
 
+test("serve: 화면 클릭을 ui 한 줄로 남기고 source=llm은 구분하며 잘못된 값·HEAD는 기록하지 않는다", async () => {
+  const a = sessionFile("a.jsonl", convLine(U(1), null, "needle one"));
+  const events: Record<string, unknown>[] = [];
+  const log: SearchLog = { record: (e) => void events.push({ ...e }) };
+  await withSearchServer(
+    [a],
+    async (base) => {
+      const ui = (query: string, init?: RequestInit) =>
+        fetch(`${base}/api/ui-event?${query}`, init);
+      assert.equal(
+        (await ui("type=click&target=search-heading&reacted=0")).status,
+        200,
+      );
+      assert.equal(
+        (
+          await ui(
+            "type=click&target=session-item&reacted=1&rowIndex=3&filtered=1&msSinceList=900&source=llm",
+          )
+        ).status,
+        200,
+      );
+      // 잘못된 열거·넘친 숫자·빠진 값·모르는 source는 400이고 기록하지 않는다
+      assert.equal((await ui("type=click&target=x&reacted=0")).status, 400);
+      assert.equal(
+        (
+          await ui(
+            "type=click&target=session-item&reacted=0&rowIndex=999999&filtered=0&msSinceList=1",
+          )
+        ).status,
+        400,
+      );
+      assert.equal(
+        (await ui("type=click&target=session-item&reacted=0")).status,
+        400,
+      );
+      assert.equal(
+        (await ui("type=click&target=other&reacted=0&source=x")).status,
+        400,
+      );
+      // GET이 아니면 405이고 HEAD도 기록하지 않는다
+      assert.equal(
+        (await ui("type=click&target=other&reacted=0", { method: "HEAD" }))
+          .status,
+        405,
+      );
+      assert.equal(
+        (await ui("type=click&target=other&reacted=0", { method: "POST" }))
+          .status,
+        405,
+      );
+      assert.deepEqual(
+        events.filter((e) => e.kind === "ui"),
+        [
+          {
+            kind: "ui",
+            type: "click",
+            target: "search-heading",
+            reacted: false,
+          },
+          {
+            kind: "ui",
+            type: "click",
+            target: "session-item",
+            reacted: true,
+            rowIndex: 3,
+            filtered: true,
+            msSinceList: 900,
+            source: "llm",
+          },
+        ],
+      );
+    },
+    undefined,
+    log,
+  );
+});
+
 test("serve: 이게 답과 못 찾았다를 검색에 이어 기록하고 순위·위치·표시 목록은 서버가 채운다", async () => {
   const a = sessionFile(
     "a.jsonl",

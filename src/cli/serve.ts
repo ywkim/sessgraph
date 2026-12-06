@@ -12,6 +12,7 @@ import { readSessionMeta } from "../core/session-meta.js";
 import type { SessionMeta } from "../core/session-meta.js";
 import { buildIndexDetailed } from "../core/build-index.js";
 import { isNotfoundReason } from "../core/notfound-reasons.js";
+import { parseUiClick } from "../core/ui-events.js";
 import { attributeOne } from "../core/search.js";
 import { parseSearchFilters } from "../core/search-filters.js";
 import { buildSegmentDetail, isCollapsedByDefault } from "../core/serve.js";
@@ -435,6 +436,29 @@ export function createRequestHandler(
         return;
       }
       recordFeedback(url, res, issued, searchLog);
+      return;
+    }
+
+    // 화면 클릭 기록. GET이 기록을 남기는 것은 `/api/search/feedback`과 같다
+    // (Spec "검색 기록"). HEAD는 기록하지 않는다
+    if (url.pathname === "/api/ui-event") {
+      if (req.method !== "GET") {
+        sendJson(res, 405, { error: "기록은 GET으로만 남깁니다" });
+        return;
+      }
+      const source = validSource(url, res);
+      if (source === null) return;
+      if (searchLog === null) {
+        sendJson(res, 503, { error: "검색 기록이 꺼져 있습니다" });
+        return;
+      }
+      const parsed = parseUiClick((name) => url.searchParams.get(name));
+      if (!parsed.ok) {
+        sendJson(res, 400, { error: parsed.error });
+        return;
+      }
+      searchLog.record({ ...source, kind: "ui", ...parsed.event });
+      sendJson(res, 200, { recorded: true });
       return;
     }
 
