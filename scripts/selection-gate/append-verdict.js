@@ -170,17 +170,20 @@ export function appendVerdict(srcPath, target, log = console.log) {
   return 0;
 }
 
-// 심볼릭 링크를 지나 실행해도 진입으로 인식한다. 못 맞추면 조용히 끝나지 않는다.
+// 이 파일이 실행 진입점인지 본다. 심볼릭 링크를 지나거나 확장자 없이 실행해도 진입으로 인식한다.
+// 모듈로 불러왔을 때만 false이고, 그때는 아무것도 하지 않는 것이 의도다.
 function isEntry() {
   const arg = process.argv[1];
   if (!arg) return false;
-  try {
-    return (
-      fs.realpathSync(arg) === fs.realpathSync(fileURLToPath(import.meta.url))
-    );
-  } catch {
-    return false;
+  const self = fs.realpathSync(fileURLToPath(import.meta.url));
+  for (const candidate of [arg, `${arg}.js`]) {
+    try {
+      if (fs.realpathSync(candidate) === self) return true;
+    } catch {
+      // 다음 후보로 넘어간다
+    }
   }
+  return false;
 }
 
 if (isEntry()) {

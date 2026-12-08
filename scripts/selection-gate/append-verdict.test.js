@@ -117,6 +117,20 @@ test("심볼릭 링크 경로로 실행해도 덧붙이거나 비0으로 끝난�
   assert.equal(fs.readFileSync(tgt, "utf8").trimEnd().split("\n").length, 1);
 });
 
+test("확장자 없이 실행해도 덧붙인다", () => {
+  const dir = tmp();
+  const tgt = path.join(dir, "v.jsonl");
+  const src = path.join(dir, "n.json");
+  fs.writeFileSync(src, JSON.stringify(BASE));
+  const r = spawnSync(
+    process.execPath,
+    [path.join(import.meta.dirname, "append-verdict"), src, "--target", tgt],
+    { encoding: "utf8" },
+  );
+  assert.equal(r.status, 0);
+  assert.equal(fs.readFileSync(tgt, "utf8").trimEnd().split("\n").length, 1);
+});
+
 test("검사에 걸리면 아무것도 쓰지 않는다", () => {
   const dir = tmp();
   const tgt = path.join(dir, "v.jsonl");
