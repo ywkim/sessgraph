@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 export const DEFAULT_TARGET = path.join(
   os.homedir(),
@@ -43,6 +43,10 @@ export const REQUIRED = [
   "pr",
   "blind_pain",
 ];
+// blind_pain: 사용 기록이 못 보는 고통. 상태: 재는 중(이미 재는 장치가 있음),
+// 장치 제안함(측정 장치를 제안함), 기록 불가(포기처럼 줄이 안 남음),
+// 장치 후보 아님(E1 조건 하나를 못 맞춤). E1은 측정 장치를 만들 조건 셋이다:
+// 비용이 작을 것, 시험·자동 호출이 실제 사용을 오염시키지 않을 것, 기록으로 알게 되는 것이 지금 모름일 것.
 const STATES = ["재는 중", "장치 제안함", "기록 불가", "장치 후보 아님"];
 const AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const ITEM_RE = new RegExp(`^- (.+?) \\| (${STATES.join("|")}) \\| (.{5,})$`);
@@ -166,7 +170,20 @@ export function appendVerdict(srcPath, target, log = console.log) {
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// 심볼릭 링크를 지나 실행해도 진입으로 인식한다. 못 맞추면 조용히 끝나지 않는다.
+function isEntry() {
+  const arg = process.argv[1];
+  if (!arg) return false;
+  try {
+    return (
+      fs.realpathSync(arg) === fs.realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+if (isEntry()) {
   const argv = process.argv.slice(2);
   if (argv.length === 0) {
     console.log(
