@@ -11,8 +11,11 @@ export const TIER_NAME: Record<Tier, string> = {
   meta: "기타",
 };
 
-/** 처음 화면의 종류. 대화 글을 찾는 일이 가장 많아 도구·기타는 꺼 둔다 (Spec "검색 조건 입력"). */
-export const DEFAULT_TIERS: readonly Tier[] = ["conversation"];
+/**
+ * 처음 화면의 종류. 대화만 찾으면 도구 출력에만 남은 내용이 0건이 되어 대화·도구를 켜고,
+ * 지침 텍스트가 채우는 기타는 꺼 둔다 (Spec "검색 조건 입력").
+ */
+export const DEFAULT_TIERS: readonly Tier[] = ["conversation", "tool"];
 
 export type Period = "all" | "7d" | "30d" | "90d";
 

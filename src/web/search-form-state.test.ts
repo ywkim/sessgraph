@@ -9,25 +9,33 @@ import {
   withTiers,
 } from "./search-form-state.js";
 
-test("처음에는 대화만 켜져 있고 기간은 전체다", () => {
+test("처음에는 대화·도구가 켜져 있고 기간은 전체다", () => {
   const state = initialSearchForm();
-  assert.deepEqual([...state.filters.tiers], ["conversation"]);
+  assert.deepEqual([...state.filters.tiers], ["conversation", "tool"]);
   assert.equal(state.filters.period, "all");
   assert.equal(state.query, "");
 });
 
 test("종류를 켜고 끄면 새 상태를 돌려주고 원래 상태는 그대로다", () => {
   const before = initialSearchForm();
-  const on = withTier(before, "tool", true);
-  assert.deepEqual([...on.filters.tiers].sort(), ["conversation", "tool"]);
-  assert.deepEqual([...before.filters.tiers], ["conversation"]);
+  const on = withTier(before, "meta", true);
+  assert.deepEqual([...on.filters.tiers].sort(), [
+    "conversation",
+    "meta",
+    "tool",
+  ]);
+  assert.deepEqual([...before.filters.tiers], ["conversation", "tool"]);
   const off = withTier(on, "conversation", false);
-  assert.deepEqual([...off.filters.tiers], ["tool"]);
+  assert.deepEqual([...off.filters.tiers].sort(), ["meta", "tool"]);
 });
 
 test("withTiers는 이미 켜진 종류를 겹쳐 넣지 않는다", () => {
-  const state = withTiers(initialSearchForm(), ["conversation", "meta"]);
-  assert.deepEqual([...state.filters.tiers].sort(), ["conversation", "meta"]);
+  const state = withTiers(initialSearchForm(), ["tool", "meta"]);
+  assert.deepEqual([...state.filters.tiers].sort(), [
+    "conversation",
+    "meta",
+    "tool",
+  ]);
 });
 
 test("기간을 바꿔도 종류와 검색어는 유지된다", () => {

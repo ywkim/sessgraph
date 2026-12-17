@@ -23,9 +23,9 @@ describe("filterQuery", () => {
     assert.equal(filterQuery(input(), NOW), "");
   });
 
-  it("처음 화면의 종류(대화만)는 tiers=conversation을 싣고 조건 줄은 없다", () => {
-    const first = input(["conversation"]);
-    assert.equal(filterQuery(first, NOW), "&tiers=conversation");
+  it("처음 화면의 종류(대화·도구)는 tiers=conversation,tool을 싣고 조건 줄은 없다", () => {
+    const first = input(["conversation", "tool"]);
+    assert.equal(filterQuery(first, NOW), "&tiers=conversation%2Ctool");
     assert.equal(describeFilters(first), "");
   });
 
@@ -58,11 +58,11 @@ describe("filterQuery", () => {
 describe("describeFilters", () => {
   it("기간과 종류를 한 줄로 보여준다", () => {
     assert.equal(
-      describeFilters(input(["conversation", "tool"], "30d")),
-      "조건: 기간 최근 30일 · 종류 대화, 도구",
+      describeFilters(input(["conversation"], "30d")),
+      "조건: 기간 최근 30일 · 종류 대화",
     );
     assert.equal(
-      describeFilters(input(["conversation"], "7d")),
+      describeFilters(input(["conversation", "tool"], "7d")),
       "조건: 기간 최근 7일",
     );
     assert.equal(describeFilters(input(["meta"])), "조건: 종류 기타");

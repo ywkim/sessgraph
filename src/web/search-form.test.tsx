@@ -35,7 +35,11 @@ type InputProps = {
 };
 
 test("종류 체크박스 셋이 순서대로 있고 상태대로 체크된다", () => {
-  const state = withTier(initialSearchForm(), "meta", true);
+  const state = withTier(
+    withTier(initialSearchForm(), "tool", false),
+    "meta",
+    true,
+  );
   const { tree } = setup({ state });
   const boxes = findAll(tree, (v) => (v.props as InputProps).name === "tier");
   assert.deepEqual(
