@@ -64,16 +64,17 @@ test("열람: 필터 입력은 한 번이라도 비어 있지 않았으면 지�
 
 test("leaveEvent: 머문 시간은 그려진 시각부터 재고 상한에서 자른다", () => {
   const visit = withFilterInput(withRow(startVisit(1000, 7), 40), "x");
-  assert.deepEqual(leaveEvent(visit, 5200.4), {
+  assert.deepEqual(leaveEvent(visit, 5200.4, "hide"), {
     type: "leave",
     initialMaxRow: 7,
     maxRow: 40,
     filtered: true,
     msOnList: 4200,
+    end: "hide",
   });
   assert.equal(
-    leaveEvent(visit, 1000 + MAX_MS_SINCE_LIST + 1).msOnList,
+    leaveEvent(visit, 1000 + MAX_MS_SINCE_LIST + 1, "open").msOnList,
     MAX_MS_SINCE_LIST,
   );
-  assert.equal(leaveEvent(visit, 900).msOnList, 0);
+  assert.equal(leaveEvent(visit, 900, "open").msOnList, 0);
 });

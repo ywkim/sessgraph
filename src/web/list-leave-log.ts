@@ -8,6 +8,7 @@ import {
   MAX_MS_SINCE_LIST,
   MAX_ROW_INDEX,
   uiLeaveParams,
+  type UiLeaveEnd,
   type UiLeaveEvent,
 } from "../core/ui-events.js";
 import { sendUiEvent, uiEventSource } from "./ui-click-log.js";
@@ -62,7 +63,11 @@ export function withFilterInput(visit: ListVisit, value: string): ListVisit {
   return visit.filtered || value === "" ? visit : { ...visit, filtered: true };
 }
 
-export function leaveEvent(visit: ListVisit, now: number): UiLeaveEvent {
+export function leaveEvent(
+  visit: ListVisit,
+  now: number,
+  end: UiLeaveEnd,
+): UiLeaveEvent {
   return {
     type: "leave",
     initialMaxRow: visit.initialMaxRow,
@@ -72,6 +77,7 @@ export function leaveEvent(visit: ListVisit, now: number): UiLeaveEvent {
       MAX_MS_SINCE_LIST,
       Math.max(0, Math.round(now - visit.shownAt)),
     ),
+    end,
   };
 }
 
@@ -114,10 +120,12 @@ export function installListLeaveLog(doc: Document, win: Window): ListLeaveLog {
     });
   };
 
-  const send = (): void => {
+  const send = (end: UiLeaveEnd): void => {
     if (visit === null) return;
     sendUiEvent(
-      uiLeaveParams(leaveEvent(withRow(visit, measure()), performance.now())),
+      uiLeaveParams(
+        leaveEvent(withRow(visit, measure()), performance.now(), end),
+      ),
       uiEventSource(win.location.search, win.navigator.webdriver),
     );
   };
@@ -125,7 +133,7 @@ export function installListLeaveLog(doc: Document, win: Window): ListLeaveLog {
   const sendOnHide = (): void => {
     if (sentWhileHidden) return;
     sentWhileHidden = true;
-    send();
+    send("hide");
   };
 
   doc.addEventListener("scroll", queueMeasure, {
@@ -162,7 +170,7 @@ export function installListLeaveLog(doc: Document, win: Window): ListLeaveLog {
       visit = startVisit(shownAt, measure());
     },
     left() {
-      send();
+      send("open");
       visit = null;
     },
   };

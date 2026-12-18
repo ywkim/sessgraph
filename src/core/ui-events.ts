@@ -53,12 +53,16 @@ export type UiClickEvent =
  * `filtered`는 그 열람 동안 필터 입력이 한 번이라도 비어 있지 않았는지,
  * `msOnList`는 목록이 그려진 뒤 떠날 때까지 ms(창이 가려진 시간 포함)다.
  */
+export type UiLeaveEnd = "open" | "hide";
+
 export interface UiLeaveEvent {
   readonly type: "leave";
   readonly initialMaxRow: number;
   readonly maxRow: number;
   readonly filtered: boolean;
   readonly msOnList: number;
+  /** 세션을 열며 목록이 바뀌었으면 `open`, 창이 가려져 보냈으면 `hide`. 모르면 없다 */
+  readonly end?: UiLeaveEnd;
 }
 
 export type UiEvent = UiClickEvent | UiLeaveEvent;
@@ -176,9 +180,20 @@ export function parseUiLeave(
       error: "maxRow는 initialMaxRow보다 작을 수 없습니다",
     };
   }
+  const endValue = get("end");
+  if (endValue !== null && endValue !== "open" && endValue !== "hide") {
+    return { ok: false, error: "end는 open 또는 hide여야 합니다" };
+  }
   return {
     ok: true,
-    event: { type: "leave", initialMaxRow, maxRow, filtered, msOnList },
+    event: {
+      type: "leave",
+      initialMaxRow,
+      maxRow,
+      filtered,
+      msOnList,
+      ...(endValue === null ? {} : { end: endValue }),
+    },
   };
 }
 
@@ -198,13 +213,15 @@ export function parseUiEvent(
 
 /** 화면이 보낼 `leave` 질의 문자열 (`source`는 호출하는 쪽이 따로 붙인다) */
 export function uiLeaveParams(event: UiLeaveEvent): URLSearchParams {
-  return new URLSearchParams({
+  const params = new URLSearchParams({
     type: event.type,
     initialMaxRow: String(event.initialMaxRow),
     maxRow: String(event.maxRow),
     filtered: event.filtered ? "1" : "0",
     msOnList: String(event.msOnList),
   });
+  if (event.end !== undefined) params.set("end", event.end);
+  return params;
 }
 
 /** 화면이 보낼 질의 문자열 (`source`는 호출하는 쪽이 따로 붙인다) */

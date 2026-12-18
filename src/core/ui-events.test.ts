@@ -202,3 +202,30 @@ test("uiLeaveParams: 보낸 질의를 parseUiLeave가 그대로 되읽는다", (
     { ok: true, event },
   );
 });
+
+test("parseUiLeave: end는 open·hide만 받고 없어도 받는다", () => {
+  const base = "type=leave&initialMaxRow=1&maxRow=2&filtered=0&msOnList=5";
+  const open = parseLeave(`${base}&end=open`);
+  assert.equal(open.ok && open.event.end, "open");
+  const hide = parseLeave(`${base}&end=hide`);
+  assert.equal(hide.ok && hide.event.end, "hide");
+  const none = parseLeave(base);
+  assert.equal(none.ok && none.event.end, undefined);
+  assert.equal(parseLeave(`${base}&end=close`).ok, false);
+});
+
+test("uiLeaveParams: end를 실어 되읽는다", () => {
+  const event: UiLeaveEvent = {
+    type: "leave",
+    initialMaxRow: 1,
+    maxRow: 2,
+    filtered: true,
+    msOnList: 5,
+    end: "open",
+  };
+  const params = uiLeaveParams(event);
+  assert.deepEqual(
+    parseUiLeave((name) => params.get(name)),
+    { ok: true, event },
+  );
+});
