@@ -5,9 +5,13 @@ import {
   MAX_MS_SINCE_LIST,
   MAX_ROW_INDEX,
   parseUiClick,
+  parseUiEvent,
+  parseUiLeave,
   uiClickParams,
+  uiLeaveParams,
   UI_TARGETS,
   type UiClickEvent,
+  type UiLeaveEvent,
 } from "./ui-events.js";
 
 function parse(query: string) {
@@ -95,4 +99,106 @@ test("uiClickParams: 보낸 질의를 parseUiClick이 그대로 되읽는다", (
       { ok: true, event },
     );
   }
+});
+
+function parseLeave(query: string) {
+  const params = new URLSearchParams(query);
+  return parseUiLeave((name) => params.get(name));
+}
+
+test("parseUiLeave: 네 값이 모두 있어야 받는다", () => {
+  assert.deepEqual(
+    parseLeave("type=leave&initialMaxRow=8&maxRow=40&filtered=1&msOnList=9000"),
+    {
+      ok: true,
+      event: {
+        type: "leave",
+        initialMaxRow: 8,
+        maxRow: 40,
+        filtered: true,
+        msOnList: 9000,
+      },
+    },
+  );
+  assert.equal(
+    parseLeave("type=leave&initialMaxRow=8&maxRow=40&filtered=1").ok,
+    false,
+  );
+  assert.equal(
+    parseLeave("type=leave&maxRow=40&filtered=1&msOnList=1").ok,
+    false,
+  );
+  assert.equal(parseLeave("type=leave").ok, false);
+});
+
+test("parseUiLeave: 클릭 전용 값이 남거나 상한·순서·형식을 벗어나면 거부한다", () => {
+  const leave = (extra: string, init = "8", max = "8", ms = "1") =>
+    parseLeave(
+      `type=leave&initialMaxRow=${init}&maxRow=${max}&filtered=0&msOnList=${ms}${extra}`,
+    ).ok;
+  assert.equal(leave(""), true);
+  assert.equal(leave("&target=other"), false);
+  assert.equal(leave("&reacted=1"), false);
+  assert.equal(leave("&rowIndex=1"), false);
+  assert.equal(leave("&msSinceList=1"), false);
+  // 가장 깊은 순서가 첫 화면보다 얕을 수는 없다
+  assert.equal(leave("", "8", "7"), false);
+  assert.equal(
+    leave("", "0", String(MAX_ROW_INDEX), String(MAX_MS_SINCE_LIST)),
+    true,
+  );
+  assert.equal(leave("", "0", String(MAX_ROW_INDEX + 1)), false);
+  assert.equal(leave("", "0", "0", String(MAX_MS_SINCE_LIST + 1)), false);
+  assert.equal(leave("", "-1", "0"), false);
+  assert.equal(leave("", "0", "1.5"), false);
+  assert.equal(
+    parseLeave("type=leave&initialMaxRow=0&maxRow=0&filtered=yes&msOnList=1")
+      .ok,
+    false,
+  );
+  assert.equal(
+    parseLeave("type=click&initialMaxRow=0&maxRow=0&filtered=0&msOnList=1").ok,
+    false,
+  );
+});
+
+test("parseUiEvent: type에 따라 click·leave로 읽고 다른 type은 거부한다", () => {
+  const read = (query: string) => {
+    const params = new URLSearchParams(query);
+    return parseUiEvent((name) => params.get(name));
+  };
+  assert.deepEqual(read("type=click&target=other&reacted=1"), {
+    ok: true,
+    event: { type: "click", target: "other", reacted: true },
+  });
+  assert.deepEqual(
+    read("type=leave&initialMaxRow=3&maxRow=3&filtered=0&msOnList=20"),
+    {
+      ok: true,
+      event: {
+        type: "leave",
+        initialMaxRow: 3,
+        maxRow: 3,
+        filtered: false,
+        msOnList: 20,
+      },
+    },
+  );
+  assert.equal(read("type=scroll&target=other&reacted=0").ok, false);
+  assert.equal(read("target=other&reacted=0").ok, false);
+});
+
+test("uiLeaveParams: 보낸 질의를 parseUiLeave가 그대로 되읽는다", () => {
+  const event: UiLeaveEvent = {
+    type: "leave",
+    initialMaxRow: 12,
+    maxRow: 300,
+    filtered: false,
+    msOnList: 45_000,
+  };
+  const params = uiLeaveParams(event);
+  assert.deepEqual(
+    parseUiLeave((name) => params.get(name)),
+    { ok: true, event },
+  );
 });

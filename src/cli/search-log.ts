@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { NotfoundReason } from "../core/notfound-reasons.js";
 import type { SearchFilters } from "../core/types.js";
-import type { UiClickEvent } from "../core/ui-events.js";
+import type { UiEvent } from "../core/ui-events.js";
 
 /** 검색을 부른 쪽. 필드가 없으면 사람이 화면에서 한 검색이다 */
 export type SearchSource = "llm";
@@ -94,10 +94,10 @@ export type SearchLogEvent = (
       readonly sessionId: string;
     }
   | ({
-      /** 화면에서 한 클릭. 대상 종류·반응 유무·숫자만 담고 글자·검색어·세션 이름·id는 담지 않는다 */
+      /** 화면에서 한 클릭 또는 세션 목록을 떠남. 열거·불리언·숫자만 담고 글자·검색어·세션 이름·id는 담지 않는다 */
       readonly kind: "ui";
       readonly at: string;
-    } & UiClickEvent)
+    } & UiEvent)
   | {
       /** "못 찾았다" 뒤에 고른 이유. 사용자의 자기 판단이다 */
       readonly kind: "notfound-reason";

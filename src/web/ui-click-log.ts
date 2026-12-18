@@ -62,7 +62,11 @@ function clamp(value: number, max: number): number {
   return Math.min(max, Math.max(0, Math.round(value)));
 }
 
-function send(params: URLSearchParams, source: "llm" | null): void {
+/** 화면 기록 한 줄을 서버로 보낸다. 화면을 떠나는 중에도 가도록 `keepalive`로 보낸다 */
+export function sendUiEvent(
+  params: URLSearchParams,
+  source: "llm" | null,
+): void {
   if (source !== null) params.set("source", source);
   fetch(`/api/ui-event?${params.toString()}`, { keepalive: true }).catch(
     () => {},
@@ -135,7 +139,7 @@ export function installClickLog(
                 reacted,
               }
             : { ...item, reacted };
-        send(
+        sendUiEvent(
           uiClickParams(event),
           uiEventSource(win.location.search, win.navigator.webdriver),
         );

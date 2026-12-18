@@ -1,9 +1,9 @@
 /**
- * 화면 클릭 기록(`ui`) — 화면과 서버가 같은 열거·상한·검증을 쓴다
+ * 화면 기록(`ui`) — 화면과 서버가 같은 열거·상한·검증을 쓴다
  * (docs/spec/20261015-1821-search-index.spec.md "검색 기록").
  *
- * 글자·검색어·세션 이름·id는 담지 않는다. 대상 종류(열거), 반응 유무(불리언),
- * 숫자 두 개와 불리언 하나만 오간다.
+ * 클릭(`click`)과 세션 목록을 떠남(`leave`) 두 종류다. 글자·검색어·세션 이름·id는
+ * 담지 않는다. 대상 종류(열거), 불리언, 상한이 있는 숫자만 오간다.
  */
 
 export const UI_TARGETS = [
@@ -43,6 +43,25 @@ export type UiClickEvent =
       readonly target: Exclude<UiTarget, "session-item">;
       readonly reacted: boolean;
     };
+
+/**
+ * 세션 목록 화면을 떠남. 클릭 없이 스크롤만 하고 떠난 열람을 재려는 줄이다.
+ *
+ * 순서는 `rowIndex`와 같은 기준이다(필터로 가려진 항목을 뺀 보이는 항목 중 0부터).
+ * `initialMaxRow`는 목록이 그려진 직후 창에 걸친 가장 깊은 항목, `maxRow`는 떠날
+ * 때까지 창에 걸친 가장 깊은 항목이다. 둘이 같으면 첫 화면 아래로 내려가지 않았다.
+ * `filtered`는 그 열람 동안 필터 입력이 한 번이라도 비어 있지 않았는지,
+ * `msOnList`는 목록이 그려진 뒤 떠날 때까지 ms(창이 가려진 시간 포함)다.
+ */
+export interface UiLeaveEvent {
+  readonly type: "leave";
+  readonly initialMaxRow: number;
+  readonly maxRow: number;
+  readonly filtered: boolean;
+  readonly msOnList: number;
+}
+
+export type UiEvent = UiClickEvent | UiLeaveEvent;
 
 export type ParsedUiClick =
   | { readonly ok: true; readonly event: UiClickEvent }
@@ -114,6 +133,78 @@ export function parseUiClick(
       msSinceList: ms,
     },
   };
+}
+
+export type ParsedUiLeave =
+  | { readonly ok: true; readonly event: UiLeaveEvent }
+  | { readonly ok: false; readonly error: string };
+
+/** `leave`에 오면 안 되는 클릭 전용 값 */
+const CLICK_ONLY = ["target", "reacted", "rowIndex", "msSinceList"] as const;
+
+/** `leave` 질의를 읽어 검증한다. 값이 모자라거나, 클릭 전용 값이 남거나, 상한·순서를 벗어나면 거부한다 */
+export function parseUiLeave(
+  get: (name: string) => string | null,
+): ParsedUiLeave {
+  if (get("type") !== "leave") {
+    return { ok: false, error: "type은 leave여야 합니다" };
+  }
+  if (CLICK_ONLY.some((name) => get(name) !== null)) {
+    return {
+      ok: false,
+      error: `${CLICK_ONLY.join("·")}는 click에만 있습니다`,
+    };
+  }
+  const initialMaxRow = bounded(get("initialMaxRow"), MAX_ROW_INDEX);
+  const maxRow = bounded(get("maxRow"), MAX_ROW_INDEX);
+  const filtered = flag(get("filtered"));
+  const msOnList = bounded(get("msOnList"), MAX_MS_SINCE_LIST);
+  if (
+    initialMaxRow === null ||
+    maxRow === null ||
+    filtered === null ||
+    msOnList === null
+  ) {
+    return {
+      ok: false,
+      error: `leave는 initialMaxRow·maxRow(0~${MAX_ROW_INDEX}), filtered(0|1), msOnList(0~${MAX_MS_SINCE_LIST})가 모두 있어야 합니다`,
+    };
+  }
+  if (maxRow < initialMaxRow) {
+    return {
+      ok: false,
+      error: "maxRow는 initialMaxRow보다 작을 수 없습니다",
+    };
+  }
+  return {
+    ok: true,
+    event: { type: "leave", initialMaxRow, maxRow, filtered, msOnList },
+  };
+}
+
+export type ParsedUiEvent =
+  | { readonly ok: true; readonly event: UiEvent }
+  | { readonly ok: false; readonly error: string };
+
+/** `type`에 따라 클릭 또는 떠남으로 읽는다. 다른 `type`은 거부한다 */
+export function parseUiEvent(
+  get: (name: string) => string | null,
+): ParsedUiEvent {
+  const type = get("type");
+  if (type === "click") return parseUiClick(get);
+  if (type === "leave") return parseUiLeave(get);
+  return { ok: false, error: "type은 click 또는 leave여야 합니다" };
+}
+
+/** 화면이 보낼 `leave` 질의 문자열 (`source`는 호출하는 쪽이 따로 붙인다) */
+export function uiLeaveParams(event: UiLeaveEvent): URLSearchParams {
+  return new URLSearchParams({
+    type: event.type,
+    initialMaxRow: String(event.initialMaxRow),
+    maxRow: String(event.maxRow),
+    filtered: event.filtered ? "1" : "0",
+    msOnList: String(event.msOnList),
+  });
 }
 
 /** 화면이 보낼 질의 문자열 (`source`는 호출하는 쪽이 따로 붙인다) */
