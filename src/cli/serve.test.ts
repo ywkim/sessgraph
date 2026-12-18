@@ -755,10 +755,7 @@ test("serve: 목록 떠남을 ui leave 한 줄로 남기고 모자라거나 남�
         fetch(`${base}/api/ui-event?${query}`, init);
       const leave = "type=leave&initialMaxRow=8&maxRow=40&filtered=0";
       assert.equal((await ui(`${leave}&msOnList=9000`)).status, 200);
-      assert.equal(
-        (await ui(`${leave}&msOnList=9000&end=nope`)).status,
-        400,
-      );
+      assert.equal((await ui(`${leave}&msOnList=9000&end=nope`)).status, 400);
       assert.equal(
         (
           await ui(
