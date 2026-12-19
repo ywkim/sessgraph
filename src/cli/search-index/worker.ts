@@ -232,9 +232,13 @@ function idle(): void {
         let count = 0;
         try {
           count = refresh(s, [next]);
-        } catch {
+        } catch (err) {
           // 여기서 던지면 워커가 죽어 모든 검색이 막힌다. 이 바퀴를 접고 다음
-          // 주기에 다시 본다. 그 사이의 검색은 요청 때의 갱신이 맡는다
+          // 주기에 다시 본다. 그 사이의 검색은 요청 때의 갱신이 맡는다. 바퀴를
+          // 접으므로 실패 한 줄은 바퀴당 한 번 이하다
+          process.stderr.write(
+            `[sessgraph] 쉬는 동안 색인 갱신이 실패해 이 바퀴를 접습니다: ${(err as Error).message}\n`,
+          );
           queue.length = 0;
         }
         if (count > 0) {
