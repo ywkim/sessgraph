@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, describe, it } from "node:test";
 
 import { SearchIndexClient, SearchIndexError } from "./client.js";
@@ -55,6 +56,85 @@ describe("SearchIndexClient", () => {
       const one = await client.searchOne("needle", b);
       assert.equal(one.matchCount, 1);
       assert.equal(one.matches[0]!.excerpt, "needle later");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("쉬는 동안 바뀐 파일을 맞춰 두어 다음 검색이 동기화를 기다리지 않는다", async () => {
+    const a = path.join(dir, "idle.jsonl");
+    writeFileSync(a, line("first", "2026-01-01T00:00:00Z"));
+    const client = new SearchIndexClient({
+      cacheDir: path.join(dir, "cache-idle"),
+      paths: [a],
+      idleRefreshMs: 10,
+    });
+    try {
+      await untilReady(client);
+      appendFileSync(a, line("needle idle", "2026-01-02T00:00:00Z"));
+      // 주기가 여러 번 돌 시간을 준다
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      const all = await client.searchAll("needle");
+      assert.equal(all.syncedFiles, 0);
+      assert.deepEqual(
+        all.sessions.map((s) => [s.path, s.matchCount]),
+        [[a, 1]],
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("쉬는 동안의 동기화가 잠금 대기 5초를 넘겨 실패해도 워커는 살아 다음 검색에 답한다", async () => {
+    const a = path.join(dir, "idle-locked.jsonl");
+    const cacheDir = path.join(dir, "cache-idle-locked");
+    writeFileSync(a, line("first", "2026-01-01T00:00:00Z"));
+    const client = new SearchIndexClient({
+      cacheDir,
+      paths: [a],
+      idleRefreshMs: 10,
+    });
+    let other: DatabaseSync | null = null;
+    try {
+      await untilReady(client);
+      // 다른 프로세스가 쓰기 잠금을 쥔 상황. 워커의 `busy_timeout`(5초)보다 오래 쥔다
+      other = new DatabaseSync(path.join(cacheDir, "search-v1.sqlite"));
+      other.exec("BEGIN IMMEDIATE");
+      appendFileSync(a, line("needle locked", "2026-01-02T00:00:00Z"));
+      await new Promise((resolve) => setTimeout(resolve, 5500));
+      other.exec("ROLLBACK");
+
+      const all = await client.searchAll("needle");
+      assert.deepEqual(
+        all.sessions.map((s) => [s.path, s.matchCount]),
+        [[a, 1]],
+      );
+    } finally {
+      other?.close();
+      await client.close();
+    }
+  });
+
+  it("쉬는 동안 갱신을 끄면 바뀐 파일은 다음 검색이 동기화한다", async () => {
+    const a = path.join(dir, "idle-off.jsonl");
+    writeFileSync(a, line("first", "2026-01-01T00:00:00Z"));
+    const client = new SearchIndexClient({
+      cacheDir: path.join(dir, "cache-idle-off"),
+      paths: [a],
+      idleRefreshMs: 0,
+    });
+    try {
+      await untilReady(client);
+      appendFileSync(a, line("needle idle", "2026-01-02T00:00:00Z"));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      const all = await client.searchAll("needle");
+      assert.equal(all.syncedFiles, 1);
+      assert.deepEqual(
+        all.sessions.map((s) => [s.path, s.matchCount]),
+        [[a, 1]],
+      );
     } finally {
       await client.close();
     }
