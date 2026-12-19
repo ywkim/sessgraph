@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -156,5 +162,27 @@ describe("SearchIndexClient", () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe("쉬는 동안 갱신의 실패 줄", () => {
+  it("스펙이 적은 문구와 워커 코드의 문구가 같다", () => {
+    // 스펙의 읽는 규칙은 이 문구로 서버 표준 에러의 실패 줄을 센다. 한쪽만
+    // 바뀌면 센 값이 조용히 0이 된다
+    const phrase =
+      "[sessgraph] 쉬는 동안 색인 갱신이 실패해 이 바퀴를 접습니다:";
+    const worker = readFileSync(
+      new URL("./worker.js", import.meta.url),
+      "utf8",
+    );
+    const spec = readFileSync(
+      new URL(
+        "../../../docs/spec/20261015-1821-search-index.spec.md",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    assert.ok(worker.includes(phrase), "worker.ts의 실패 줄 문구가 다르다");
+    assert.ok(spec.includes(phrase), "스펙의 실패 줄 문구가 다르다");
   });
 });
