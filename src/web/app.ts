@@ -46,6 +46,7 @@ import {
   type FilterInput,
 } from "./search-filters.js";
 import { mountSearchForm } from "./search-form.js";
+import { installListLeaveLog } from "./list-leave-log.js";
 import { installClickLog } from "./ui-click-log.js";
 
 // 레인 렌더링 개수 상한 — 실측(scripts/measure-branch-structure.mjs)에서
@@ -221,6 +222,8 @@ class HttpError extends Error {
 /** 세션 목록이 그려진 시각(`performance.now()`). 목록 화면이 아니면 null (화면 클릭 기록의 `msSinceList` 기준) */
 let sessionListShownAt: number | null = null;
 installClickLog(document, window, () => sessionListShownAt);
+/** 목록을 떠날 때 스크롤 깊이를 남긴다 (화면 기록의 `leave`) */
+const listLeaveLog = installListLeaveLog(document, window);
 
 void main();
 
@@ -355,6 +358,7 @@ function renderSessionList(sessions: readonly SessionSummary[]): void {
   }
   timelineEl.append(list);
   sessionListShownAt = performance.now();
+  listLeaveLog.shown(sessionListShownAt);
 }
 
 async function openSession(
@@ -362,6 +366,8 @@ async function openSession(
   sessions: readonly SessionSummary[],
 ): Promise<void> {
   currentSessionId = session.id;
+  // 목록 DOM을 지우기 전에 보낸다(떠나는 순간의 깊이를 한 번 더 잰다)
+  listLeaveLog.left();
   sessionListShownAt = null;
   knownSessions = sessions;
   revealedUuid = null;

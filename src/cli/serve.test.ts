@@ -744,6 +744,82 @@ test("serve: 화면 클릭을 ui 한 줄로 남기고 source=llm은 구분하며
   );
 });
 
+test("serve: 목록 떠남을 ui leave 한 줄로 남기고 모자라거나 남는 값·뒤집힌 순서는 기록하지 않는다", async () => {
+  const a = sessionFile("a.jsonl", convLine(U(1), null, "needle one"));
+  const events: Record<string, unknown>[] = [];
+  const log: SearchLog = { record: (e) => void events.push({ ...e }) };
+  await withSearchServer(
+    [a],
+    async (base) => {
+      const ui = (query: string, init?: RequestInit) =>
+        fetch(`${base}/api/ui-event?${query}`, init);
+      const leave = "type=leave&initialMaxRow=8&maxRow=40&filtered=0";
+      assert.equal((await ui(`${leave}&msOnList=9000`)).status, 200);
+      assert.equal((await ui(`${leave}&msOnList=9000&end=nope`)).status, 400);
+      assert.equal(
+        (
+          await ui(
+            "type=leave&initialMaxRow=8&maxRow=8&filtered=1&msOnList=10&source=llm",
+          )
+        ).status,
+        200,
+      );
+      // 모자란 값, 클릭 전용 값, 얕아진 순서, 넘친 숫자, 모르는 type은 400이다
+      assert.equal((await ui(leave)).status, 400);
+      assert.equal(
+        (await ui(`${leave}&msOnList=1&target=other&reacted=0`)).status,
+        400,
+      );
+      assert.equal((await ui(`${leave}&msOnList=1&rowIndex=3`)).status, 400);
+      assert.equal(
+        (await ui("type=leave&initialMaxRow=8&maxRow=7&filtered=0&msOnList=1"))
+          .status,
+        400,
+      );
+      assert.equal(
+        (
+          await ui(
+            "type=leave&initialMaxRow=0&maxRow=999999&filtered=0&msOnList=1",
+          )
+        ).status,
+        400,
+      );
+      assert.equal(
+        (await ui("type=scroll&target=other&reacted=0")).status,
+        400,
+      );
+      assert.equal(
+        (await ui(`${leave}&msOnList=1`, { method: "HEAD" })).status,
+        405,
+      );
+      assert.deepEqual(
+        events.filter((e) => e.kind === "ui"),
+        [
+          {
+            kind: "ui",
+            type: "leave",
+            initialMaxRow: 8,
+            maxRow: 40,
+            filtered: false,
+            msOnList: 9000,
+          },
+          {
+            kind: "ui",
+            type: "leave",
+            initialMaxRow: 8,
+            maxRow: 8,
+            filtered: true,
+            msOnList: 10,
+            source: "llm",
+          },
+        ],
+      );
+    },
+    undefined,
+    log,
+  );
+});
+
 test("serve: 이게 답과 못 찾았다를 검색에 이어 기록하고 순위·위치·표시 목록은 서버가 채운다", async () => {
   const a = sessionFile(
     "a.jsonl",
