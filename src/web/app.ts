@@ -47,6 +47,7 @@ import {
 } from "./search-filters.js";
 import { mountSearchForm } from "./search-form.js";
 import { installListLeaveLog } from "./list-leave-log.js";
+import { installSearchLeaveLog } from "./search-leave-log.js";
 import { installClickLog } from "./ui-click-log.js";
 
 // 레인 렌더링 개수 상한 — 실측(scripts/measure-branch-structure.mjs)에서
@@ -224,6 +225,8 @@ let sessionListShownAt: number | null = null;
 installClickLog(document, window, () => sessionListShownAt);
 /** 목록을 떠날 때 스크롤 깊이를 남긴다 (화면 기록의 `leave`) */
 const listLeaveLog = installListLeaveLog(document, window);
+/** 전 세션 검색 결과를 떠날 때 결과 안 스크롤 깊이를 남긴다 (화면 기록의 `search-leave`) */
+const searchLeaveLog = installSearchLeaveLog(document, window, searchResultsEl);
 
 void main();
 
@@ -296,6 +299,8 @@ function renderSessionList(sessions: readonly SessionSummary[]): void {
   knownSessions = sessions;
   revealedUuid = null;
   discardPendingSearch();
+  // 목록이 다시 그려지며 결과가 지워진다. 지우기 전에 앞 열람을 끝낸다
+  searchLeaveLog.ended("requery");
   searchResultsEl.innerHTML = "";
   summaryEl.textContent = `세션 ${sessions.length}개 (기동 시점 기준)`;
   bannerEl.hidden = true;
@@ -368,6 +373,7 @@ async function openSession(
   currentSessionId = session.id;
   // 목록 DOM을 지우기 전에 보낸다(떠나는 순간의 깊이를 한 번 더 잰다)
   listLeaveLog.left();
+  searchLeaveLog.ended("open");
   sessionListShownAt = null;
   knownSessions = sessions;
   revealedUuid = null;
@@ -856,6 +862,8 @@ function discardPendingSearch(): void {
 /** 세션이 열려 있으면 그 안에서만, 목록 화면이면 전 세션에서 찾는다. */
 async function runSearch(query: string, input: FilterInput): Promise<void> {
   const seq = ++searchSeq;
+  // 결과를 지우기 전에 보낸다(바뀌기 직전 결과의 깊이를 한 번 더 잰다)
+  searchLeaveLog.ended("requery");
   if (!query) {
     searchResultsEl.innerHTML = "";
     return;
@@ -1107,6 +1115,7 @@ function renderMultiSessionResults(result: SearchResponse): void {
     }
     searchResultsEl.append(box);
   }
+  searchLeaveLog.shown(result.searchId, performance.now());
 }
 
 /**

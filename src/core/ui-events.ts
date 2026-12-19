@@ -2,8 +2,10 @@
  * 화면 기록(`ui`) — 화면과 서버가 같은 열거·상한·검증을 쓴다
  * (docs/spec/20261015-1821-search-index.spec.md "검색 기록").
  *
- * 클릭(`click`)과 세션 목록을 떠남(`leave`) 두 종류다. 글자·검색어·세션 이름·id는
- * 담지 않는다. 대상 종류(열거), 불리언, 상한이 있는 숫자만 오간다.
+ * 클릭(`click`), 세션 목록을 떠남(`leave`), 검색 결과 화면을 떠남(`search-leave`)
+ * 세 종류다. 글자·검색어·세션 이름·id는 담지 않는다. 대상 종류(열거), 불리언,
+ * 상한이 있는 숫자만 오간다. `search-leave`만 검색 줄과 잇는 `searchId`(무작위
+ * 16자리 16진수)를 싣는다.
  */
 
 export const UI_TARGETS = [
@@ -19,6 +21,10 @@ export type UiTarget = (typeof UI_TARGETS)[number];
 
 export const MAX_ROW_INDEX = 100_000;
 export const MAX_MS_SINCE_LIST = 86_400_000;
+/** 검색 결과 묶음(세션)의 순서·개수 상한. 화면은 상위 50개만 그린다 */
+export const MAX_GROUP_COUNT = 1_000;
+/** 서버가 검색마다 발급하는 `searchId`의 모양 */
+export const SEARCH_ID_PATTERN = /^[0-9a-f]{16}$/;
 
 /**
  * 클릭 한 번. `reacted`가 거짓이면 클릭 뒤 400ms 안에 주소 해시도 문서도
@@ -65,7 +71,31 @@ export interface UiLeaveEvent {
   readonly end?: UiLeaveEnd;
 }
 
-export type UiEvent = UiClickEvent | UiLeaveEvent;
+/**
+ * 전 세션 검색 결과 화면을 떠남. 누르지 않고 떠난 검색이 첫 화면만 보고 끝난 것인지
+ * 아래로 내려가며 찾다 끝난 것인지를 재려는 줄이다.
+ *
+ * 순서는 결과 묶음(세션 하나의 매치 모음, 화면의 `.search-result`)의 위에서 아래
+ * 0부터다. `initialMaxGroup`은 결과가 그려진 직후 위쪽 끝이 창 아래 끝보다 위에
+ * 있던(창에 걸친) 가장 깊은 묶음, `maxGroup`은 보낼 때까지 창에 걸친 가장 깊은
+ * 묶음이다. `groups`는 그려진 묶음 수라 `groups − 1 == initialMaxGroup`이면 내려갈
+ * 묶음이 없었다. `msShown`은 결과가 그려진 뒤 보낼 때까지 ms(창이 가려진 시간 포함)다.
+ * `end`는 결과가 다른 검색으로 바뀌거나 지워져 보냈으면 `requery`, 세션을 열며 화면이
+ * 바뀌어 보냈으면 `open`, 창이 가려져 보냈으면 `hide`다.
+ */
+export type UiSearchLeaveEnd = "open" | "requery" | "hide";
+
+export interface UiSearchLeaveEvent {
+  readonly type: "search-leave";
+  readonly searchId: string;
+  readonly initialMaxGroup: number;
+  readonly maxGroup: number;
+  readonly groups: number;
+  readonly msShown: number;
+  readonly end: UiSearchLeaveEnd;
+}
+
+export type UiEvent = UiClickEvent | UiLeaveEvent | UiSearchLeaveEvent;
 
 export type ParsedUiClick =
   | { readonly ok: true; readonly event: UiClickEvent }
@@ -146,6 +176,15 @@ export type ParsedUiLeave =
 /** `leave`에 오면 안 되는 클릭 전용 값 */
 const CLICK_ONLY = ["target", "reacted", "rowIndex", "msSinceList"] as const;
 
+/** `leave`에 오면 안 되는 `search-leave` 전용 값 */
+const SEARCH_LEAVE_ONLY = [
+  "searchId",
+  "initialMaxGroup",
+  "maxGroup",
+  "groups",
+  "msShown",
+] as const;
+
 /** `leave` 질의를 읽어 검증한다. 값이 모자라거나, 클릭 전용 값이 남거나, 상한·순서를 벗어나면 거부한다 */
 export function parseUiLeave(
   get: (name: string) => string | null,
@@ -157,6 +196,12 @@ export function parseUiLeave(
     return {
       ok: false,
       error: `${CLICK_ONLY.join("·")}는 click에만 있습니다`,
+    };
+  }
+  if (SEARCH_LEAVE_ONLY.some((name) => get(name) !== null)) {
+    return {
+      ok: false,
+      error: `${SEARCH_LEAVE_ONLY.join("·")}는 search-leave에만 있습니다`,
     };
   }
   const initialMaxRow = bounded(get("initialMaxRow"), MAX_ROW_INDEX);
@@ -197,18 +242,118 @@ export function parseUiLeave(
   };
 }
 
+export type ParsedUiSearchLeave =
+  | { readonly ok: true; readonly event: UiSearchLeaveEvent }
+  | { readonly ok: false; readonly error: string };
+
+/** `search-leave`에 오면 안 되는 `click`·`leave` 전용 값 */
+const NOT_IN_SEARCH_LEAVE = [
+  "target",
+  "reacted",
+  "rowIndex",
+  "msSinceList",
+  "filtered",
+  "initialMaxRow",
+  "maxRow",
+  "msOnList",
+] as const;
+
+/** `search-leave` 질의를 읽어 검증한다. 값이 모자라거나, 다른 종류의 값이 남거나, 상한·순서를 벗어나면 거부한다 */
+export function parseUiSearchLeave(
+  get: (name: string) => string | null,
+): ParsedUiSearchLeave {
+  if (get("type") !== "search-leave") {
+    return { ok: false, error: "type은 search-leave여야 합니다" };
+  }
+  if (NOT_IN_SEARCH_LEAVE.some((name) => get(name) !== null)) {
+    return {
+      ok: false,
+      error: `${NOT_IN_SEARCH_LEAVE.join("·")}는 click·leave에만 있습니다`,
+    };
+  }
+  const searchId = get("searchId") ?? "";
+  if (!SEARCH_ID_PATTERN.test(searchId)) {
+    return {
+      ok: false,
+      error: "searchId는 소문자 16진수 16자리여야 합니다",
+    };
+  }
+  const initialMaxGroup = bounded(get("initialMaxGroup"), MAX_GROUP_COUNT);
+  const maxGroup = bounded(get("maxGroup"), MAX_GROUP_COUNT);
+  const groups = bounded(get("groups"), MAX_GROUP_COUNT);
+  const msShown = bounded(get("msShown"), MAX_MS_SINCE_LIST);
+  if (
+    initialMaxGroup === null ||
+    maxGroup === null ||
+    groups === null ||
+    msShown === null
+  ) {
+    return {
+      ok: false,
+      error: `search-leave는 initialMaxGroup·maxGroup·groups(0~${MAX_GROUP_COUNT}), msShown(0~${MAX_MS_SINCE_LIST})가 모두 있어야 합니다`,
+    };
+  }
+  if (groups < 1) {
+    return { ok: false, error: "groups는 1 이상이어야 합니다" };
+  }
+  if (maxGroup < initialMaxGroup) {
+    return {
+      ok: false,
+      error: "maxGroup은 initialMaxGroup보다 작을 수 없습니다",
+    };
+  }
+  if (maxGroup >= groups) {
+    return { ok: false, error: "maxGroup은 groups보다 작아야 합니다" };
+  }
+  const end = get("end");
+  if (end !== "open" && end !== "requery" && end !== "hide") {
+    return { ok: false, error: "end는 open, requery, hide 중 하나여야 합니다" };
+  }
+  return {
+    ok: true,
+    event: {
+      type: "search-leave",
+      searchId,
+      initialMaxGroup,
+      maxGroup,
+      groups,
+      msShown,
+      end,
+    },
+  };
+}
+
 export type ParsedUiEvent =
   | { readonly ok: true; readonly event: UiEvent }
   | { readonly ok: false; readonly error: string };
 
-/** `type`에 따라 클릭 또는 떠남으로 읽는다. 다른 `type`은 거부한다 */
+/** `type`에 따라 클릭·목록 떠남·검색 결과 떠남으로 읽는다. 다른 `type`은 거부한다 */
 export function parseUiEvent(
   get: (name: string) => string | null,
 ): ParsedUiEvent {
   const type = get("type");
   if (type === "click") return parseUiClick(get);
   if (type === "leave") return parseUiLeave(get);
-  return { ok: false, error: "type은 click 또는 leave여야 합니다" };
+  if (type === "search-leave") return parseUiSearchLeave(get);
+  return {
+    ok: false,
+    error: "type은 click, leave, search-leave 중 하나여야 합니다",
+  };
+}
+
+/** 화면이 보낼 `search-leave` 질의 문자열 (`source`는 호출하는 쪽이 따로 붙인다) */
+export function uiSearchLeaveParams(
+  event: UiSearchLeaveEvent,
+): URLSearchParams {
+  return new URLSearchParams({
+    type: event.type,
+    searchId: event.searchId,
+    initialMaxGroup: String(event.initialMaxGroup),
+    maxGroup: String(event.maxGroup),
+    groups: String(event.groups),
+    msShown: String(event.msShown),
+    end: event.end,
+  });
 }
 
 /** 화면이 보낼 `leave` 질의 문자열 (`source`는 호출하는 쪽이 따로 붙인다) */

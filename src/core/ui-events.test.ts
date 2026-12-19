@@ -2,16 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  MAX_GROUP_COUNT,
   MAX_MS_SINCE_LIST,
   MAX_ROW_INDEX,
   parseUiClick,
   parseUiEvent,
   parseUiLeave,
+  parseUiSearchLeave,
   uiClickParams,
   uiLeaveParams,
+  uiSearchLeaveParams,
   UI_TARGETS,
   type UiClickEvent,
   type UiLeaveEvent,
+  type UiSearchLeaveEvent,
 } from "./ui-events.js";
 
 function parse(query: string) {
@@ -228,4 +232,151 @@ test("uiLeaveParams: end를 실어 되읽는다", () => {
     parseUiLeave((name) => params.get(name)),
     { ok: true, event },
   );
+});
+
+const SEARCH_ID = "0123456789abcdef";
+const searchLeave = (rest: string) =>
+  `type=search-leave&searchId=${SEARCH_ID}&${rest}`;
+const parseSearchLeave = (query: string) => {
+  const params = new URLSearchParams(query);
+  return parseUiSearchLeave((name) => params.get(name));
+};
+
+test("parseUiSearchLeave: 값이 모두 있으면 받고 end는 open·requery·hide만 받는다", () => {
+  const good = "initialMaxGroup=1&maxGroup=6&groups=20&msShown=9000";
+  for (const end of ["open", "requery", "hide"] as const) {
+    assert.deepEqual(parseSearchLeave(searchLeave(`${good}&end=${end}`)), {
+      ok: true,
+      event: {
+        type: "search-leave",
+        searchId: SEARCH_ID,
+        initialMaxGroup: 1,
+        maxGroup: 6,
+        groups: 20,
+        msShown: 9000,
+        end,
+      },
+    });
+  }
+  // 내려갈 묶음이 없던 열람(첫 화면에 묶음이 모두 걸침)도 받는다
+  assert.equal(
+    parseSearchLeave(
+      searchLeave("initialMaxGroup=2&maxGroup=2&groups=3&msShown=0&end=hide"),
+    ).ok,
+    true,
+  );
+  assert.equal(parseSearchLeave(searchLeave(`${good}&end=nope`)).ok, false);
+  // end는 이 종류에서 필수다(#107의 leave와 달리 옛 페이지가 없다)
+  assert.equal(parseSearchLeave(searchLeave(good)).ok, false);
+});
+
+test("parseUiSearchLeave: 모자란 값·잘못된 searchId·상한·순서·다른 종류의 값은 거부한다", () => {
+  const ok = "initialMaxGroup=1&maxGroup=6&groups=20&msShown=9000&end=hide";
+  const bad = (query: string) =>
+    assert.equal(parseSearchLeave(query).ok, false, query);
+  bad(searchLeave("maxGroup=6&groups=20&msShown=9000&end=hide"));
+  bad(searchLeave("initialMaxGroup=1&maxGroup=6&groups=20&end=hide"));
+  // searchId: 없거나, 대문자·길이·글자가 틀림
+  bad(`type=search-leave&${ok}`);
+  for (const id of [
+    "0123456789ABCDEF",
+    "0123456789abcde",
+    "0123456789abcdefa",
+    "0123456789abcdeg",
+  ]) {
+    bad(`type=search-leave&searchId=${id}&${ok}`);
+  }
+  // 상한·순서: 얕아진 깊이, groups 0, maxGroup이 groups 이상, 상한 초과
+  bad(searchLeave("initialMaxGroup=6&maxGroup=5&groups=20&msShown=1&end=hide"));
+  bad(searchLeave("initialMaxGroup=0&maxGroup=0&groups=0&msShown=1&end=hide"));
+  bad(
+    searchLeave("initialMaxGroup=0&maxGroup=20&groups=20&msShown=1&end=hide"),
+  );
+  bad(
+    searchLeave(
+      `initialMaxGroup=0&maxGroup=0&groups=${MAX_GROUP_COUNT + 1}&msShown=1&end=hide`,
+    ),
+  );
+  bad(
+    searchLeave(
+      `initialMaxGroup=0&maxGroup=0&groups=3&msShown=${MAX_MS_SINCE_LIST + 1}&end=hide`,
+    ),
+  );
+  // 클릭·목록 떠남 전용 값이 남으면 거부한다
+  for (const extra of [
+    "target=other",
+    "reacted=0",
+    "rowIndex=3",
+    "msSinceList=1",
+    "filtered=0",
+    "initialMaxRow=1",
+    "maxRow=2",
+    "msOnList=3",
+  ]) {
+    bad(`${searchLeave(ok)}&${extra}`);
+  }
+  assert.equal(parseSearchLeave(`type=leave&${ok}`).ok, false);
+});
+
+test("uiSearchLeaveParams: 보낸 질의를 parseUiSearchLeave가 그대로 되읽는다", () => {
+  const event: UiSearchLeaveEvent = {
+    type: "search-leave",
+    searchId: SEARCH_ID,
+    initialMaxGroup: 2,
+    maxGroup: 11,
+    groups: 50,
+    msShown: 123456,
+    end: "requery",
+  };
+  assert.deepEqual(parseSearchLeave(uiSearchLeaveParams(event).toString()), {
+    ok: true,
+    event,
+  });
+});
+
+test("parseUiEvent: search-leave를 읽고, 안내 문구가 세 종류를 말하며, 기존 click·leave 읽기는 그대로다", () => {
+  const get = (query: string) => {
+    const params = new URLSearchParams(query);
+    return parseUiEvent((name) => params.get(name));
+  };
+  assert.equal(
+    get(searchLeave("initialMaxGroup=0&maxGroup=3&groups=9&msShown=5&end=open"))
+      .ok,
+    true,
+  );
+  const unknown = get("type=scroll");
+  assert.equal(unknown.ok, false);
+  if (!unknown.ok) assert.match(unknown.error, /click, leave, search-leave/);
+  // #107의 leave: 같은 입력이 같은 값으로 읽히고, 새 종류의 값이 섞이면 거부한다
+  assert.deepEqual(
+    get(
+      "type=leave&initialMaxRow=4&maxRow=22&filtered=1&msOnList=23695&end=hide",
+    ),
+    {
+      ok: true,
+      event: {
+        type: "leave",
+        initialMaxRow: 4,
+        maxRow: 22,
+        filtered: true,
+        msOnList: 23695,
+        end: "hide",
+      },
+    },
+  );
+  const base = "type=leave&initialMaxRow=4&maxRow=22&filtered=1&msOnList=1";
+  for (const extra of [
+    `searchId=${SEARCH_ID}`,
+    "initialMaxGroup=1",
+    "maxGroup=2",
+    "groups=3",
+    "msShown=4",
+  ]) {
+    assert.equal(get(`${base}&${extra}`).ok, false, extra);
+  }
+  // 클릭: 값이 그대로 읽히고 search-leave 값이 이벤트에 새지 않는다
+  assert.deepEqual(get("type=click&target=other&reacted=1"), {
+    ok: true,
+    event: { type: "click", target: "other", reacted: true },
+  });
 });
