@@ -9,6 +9,8 @@ export interface WorkerInit {
   readonly cacheDir: string;
   /** 이번 `serve`에 등록된 세션 파일 경로 */
   readonly paths: readonly string[];
+  /** 쉬는 동안 색인을 맞추는 주기(ms). 없으면 60초, 0이면 맞추지 않는다 */
+  readonly idleRefreshMs?: number;
 }
 
 export type SearchRequest =

@@ -194,11 +194,63 @@ function background(): void {
     .map(({ p }) => p);
   const step = () => {
     const next = queue.shift();
-    if (next === undefined) return;
+    if (next === undefined) {
+      building = false;
+      return;
+    }
     if (!synced.has(next)) syncPath(s, next);
     setImmediate(step);
   };
   setImmediate(step);
 }
 
+/** 기동 때의 첫 동기화(`background`)가 아직 도는 중인가 */
+let building = true;
+
+/** 쉬는 동안 색인을 맞추는 주기의 기본값 (Spec "쉬는 동안 갱신") */
+const IDLE_REFRESH_MS = 60_000;
+
+/**
+ * 주기마다 지문이 바뀐 경로를 한 파일씩 동기화해, 다음 검색이 기다릴 동기화를
+ * 줄인다. 동기화한 파일 사이마다 이벤트 루프에 양보해 그 사이에 들어온 검색
+ * 요청을 먼저 처리한다. 한 바퀴가 끝난 뒤에야 다음 바퀴를 예약하므로 두 바퀴가
+ * 겹치지 않고, 첫 동기화가 끝나기 전에는 돌지 않는다 (Spec "쉬는 동안 갱신").
+ */
+function idle(): void {
+  const every = init.idleRefreshMs ?? IDLE_REFRESH_MS;
+  if (store === null || every <= 0) return;
+  const s = store;
+  const round = () => {
+    const queue = building ? [] : [...synced.keys()];
+    const step = () => {
+      for (;;) {
+        const next = queue.shift();
+        if (next === undefined) {
+          setTimeout(round, every);
+          return;
+        }
+        let count = 0;
+        try {
+          count = refresh(s, [next]);
+        } catch (err) {
+          // 여기서 던지면 워커가 죽어 모든 검색이 막힌다. 이 바퀴를 접고 다음
+          // 주기에 다시 본다. 그 사이의 검색은 요청 때의 갱신이 맡는다. 바퀴를
+          // 접으므로 실패 한 줄은 바퀴당 한 번 이하다
+          process.stderr.write(
+            `[sessgraph] 쉬는 동안 색인 갱신이 실패해 이 바퀴를 접습니다: ${(err as Error).message}\n`,
+          );
+          queue.length = 0;
+        }
+        if (count > 0) {
+          setImmediate(step);
+          return;
+        }
+      }
+    };
+    step();
+  };
+  setTimeout(round, every);
+}
+
 background();
+idle();
