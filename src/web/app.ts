@@ -875,6 +875,7 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
   }
   const conditions = filterQuery(input);
   searchResultsEl.innerHTML = `<p class="muted">찾는 중…</p>`;
+  let multiResult: SearchResponse | null = null;
   let excludedMatchCount = 0;
   try {
     if (currentSessionId) {
@@ -904,6 +905,7 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
       );
       if (seq !== searchSeq) return;
       renderMultiSessionResults(result);
+      multiResult = result;
       if (result.sessions.length === 0) {
         void showRelaxed(query, conditions, seq);
       }
@@ -925,6 +927,10 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
           textContent: line,
         }),
       );
+    }
+    // 결과 위에 붙는 안내가 모두 붙은 뒤에 첫 화면의 깊이를 잰다
+    if (multiResult !== null && multiResult.sessions.length > 0) {
+      searchLeaveLog.shown(multiResult.searchId, performance.now());
     }
   } catch (err) {
     if (seq !== searchSeq) return;
@@ -1115,7 +1121,6 @@ function renderMultiSessionResults(result: SearchResponse): void {
     }
     searchResultsEl.append(box);
   }
-  searchLeaveLog.shown(result.searchId, performance.now());
 }
 
 /**
