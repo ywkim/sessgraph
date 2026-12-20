@@ -820,6 +820,75 @@ test("serve: 목록 떠남을 ui leave 한 줄로 남기고 모자라거나 남�
   );
 });
 
+test("serve: 검색 결과 떠남을 ui search-leave 한 줄로 검색 줄의 searchId와 이어 남기고 잘못된 값은 기록하지 않는다", async () => {
+  const a = sessionFile("a.jsonl", convLine(U(1), null, "needle one"));
+  const events: Record<string, unknown>[] = [];
+  const log: SearchLog = { record: (e) => void events.push({ ...e }) };
+  await withSearchServer(
+    [a],
+    async (base) => {
+      const all = (await (
+        await fetch(`${base}/api/search?q=needle`)
+      ).json()) as SearchResponse;
+      events.length = 0;
+      const ui = (query: string, init?: RequestInit) =>
+        fetch(`${base}/api/ui-event?${query}`, init);
+      const body = `type=search-leave&searchId=${all.searchId}&initialMaxGroup=0&maxGroup=0&groups=1&msShown=7000`;
+      assert.equal((await ui(`${body}&end=requery`)).status, 200);
+      assert.equal((await ui(`${body}&end=hide&source=llm`)).status, 200);
+      // 모자란 값, 잘못된 searchId·end, 클릭·목록 전용 값, 뒤집힌 순서는 400이다
+      assert.equal((await ui(body)).status, 400);
+      assert.equal((await ui(`${body}&end=nope`)).status, 400);
+      assert.equal(
+        (await ui(`${body.replace(all.searchId, "XYZ")}&end=open`)).status,
+        400,
+      );
+      assert.equal((await ui(`${body}&end=open&target=other`)).status, 400);
+      assert.equal((await ui(`${body}&end=open&maxRow=1`)).status, 400);
+      assert.equal(
+        (
+          await ui(
+            `type=search-leave&searchId=${all.searchId}&initialMaxGroup=2&maxGroup=1&groups=3&msShown=1&end=open`,
+          )
+        ).status,
+        400,
+      );
+      assert.equal(
+        (await ui(`${body}&end=open`, { method: "HEAD" })).status,
+        405,
+      );
+      assert.deepEqual(
+        events.filter((e) => e.kind === "ui"),
+        [
+          {
+            kind: "ui",
+            type: "search-leave",
+            searchId: all.searchId,
+            initialMaxGroup: 0,
+            maxGroup: 0,
+            groups: 1,
+            msShown: 7000,
+            end: "requery",
+          },
+          {
+            kind: "ui",
+            type: "search-leave",
+            searchId: all.searchId,
+            initialMaxGroup: 0,
+            maxGroup: 0,
+            groups: 1,
+            msShown: 7000,
+            end: "hide",
+            source: "llm",
+          },
+        ],
+      );
+    },
+    undefined,
+    log,
+  );
+});
+
 test("serve: 이게 답과 못 찾았다를 검색에 이어 기록하고 순위·위치·표시 목록은 서버가 채운다", async () => {
   const a = sessionFile(
     "a.jsonl",
