@@ -773,3 +773,57 @@ button.copy {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* 결정 버튼 영역 (docs/spec/20261221-1200-decision-buttons.spec.md) */
+.decision-panel {
+  max-width: var(--content-max);
+  margin: 0 auto var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.decision {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.decision h2 {
+  font-size: 1rem;
+  margin: 0;
+}
+.decision p {
+  margin: 0;
+}
+.decision-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.decision-options button {
+  font: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+.decision-options button small {
+  color: var(--muted);
+}
+.decision-options button[aria-pressed="true"] {
+  border-color: var(--fg);
+  font-weight: 600;
+}
+.decision-error {
+  color: var(--cut);
+}

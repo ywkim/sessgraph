@@ -1,11 +1,12 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import type { Server } from "node:http";
 import {
   appendFileSync,
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   renameSync,
@@ -1713,3 +1714,157 @@ test("serve: 검색 기록의 syncedFiles는 바뀐 파일만 센다", async () 
     log,
   );
 });
+
+/** 결정 버튼 경로 시험용 서버. 질문 파일을 둔 임시 캐시 디렉터리로 띄운다 */
+async function withDecisionServer(
+  questions: unknown,
+  body: (base: string, dir: string, port: number) => Promise<void>,
+  decisionDir: "dir" | "off" = "dir",
+): Promise<void> {
+  const dir = mkdtempSync(path.join(tmpdir(), "sessgraph-decisions-http-"));
+  if (questions !== undefined) {
+    writeFileSync(path.join(dir, "decisions.json"), JSON.stringify(questions));
+  }
+  const file = path.join(dir, "session.jsonl");
+  copyFileSync(path.join(fixturesDir, "compact-split.anon.jsonl"), file);
+  const server: Server = createServer(
+    createRequestHandler(
+      registerSessions([file]),
+      null,
+      null,
+      decisionDir === "dir" ? dir : null,
+    ),
+  );
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  try {
+    await body(`http://127.0.0.1:${port}`, dir, port);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+const DECISION_Q = [
+  {
+    id: "f1",
+    title: "잠금 대기",
+    options: [
+      { value: "code", label: "고침" },
+      { value: "hold", label: "둠" },
+    ],
+  },
+];
+
+test("serve: /api/decisions는 질문과 지문을 주고 없으면 빈 배열, 형식이 틀리면 500이다", async () => {
+  await withDecisionServer(undefined, async (base) => {
+    const res = await fetch(`${base}/api/decisions`);
+    assert.deepEqual(await res.json(), { decisions: [] });
+  });
+  await withDecisionServer(DECISION_Q, async (base) => {
+    const body = (await (await fetch(`${base}/api/decisions`)).json()) as {
+      decisions: { id: string; rev: string; answer: unknown }[];
+    };
+    assert.equal(body.decisions[0]!.id, "f1");
+    assert.equal(typeof body.decisions[0]!.rev, "string");
+    assert.equal(body.decisions[0]!.answer, null);
+  });
+  await withDecisionServer({ id: "f1" }, async (base) => {
+    assert.equal((await fetch(`${base}/api/decisions`)).status, 500);
+  });
+});
+
+test("serve: /api/decision은 같은 출처 클릭과 헤더 없는 도구만 기록하고 위조는 403이다", async () => {
+  await withDecisionServer(DECISION_Q, async (base, dir, port) => {
+    const rev = (
+      (await (await fetch(`${base}/api/decisions`)).json()) as {
+        decisions: { rev: string }[];
+      }
+    ).decisions[0]!.rev;
+    const url = `${base}/api/decision?id=f1&rev=${rev}&value=code`;
+    const log = path.join(dir, "decisions.jsonl");
+    const lines = () =>
+      existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0;
+
+    // 위조: 교차 출처, 다른 Origin, 다른 Host(DNS rebinding)는 기록하지 않는다
+    for (const headers of [
+      { "sec-fetch-site": "cross-site" },
+      { origin: "http://evil.example" },
+      { host: "evil.example:" + port },
+    ]) {
+      const r = await rawGet(port, url.replace(base, ""), headers);
+      assert.equal(r.status, 403);
+    }
+    assert.equal(lines(), 0);
+
+    // 같은 출처 클릭과 헤더 없는 curl은 기록된다
+    const click = await rawGet(port, url.replace(base, ""), {
+      "sec-fetch-site": "same-origin",
+      origin: `http://127.0.0.1:${port}`,
+    });
+    assert.equal(click.status, 200);
+    assert.equal((await fetch(url)).status, 200);
+    assert.equal(lines(), 2);
+
+    // 없는 질문 404, 없는 보기 400, 바뀐 질문(지문 불일치) 409, HEAD·POST 405
+    assert.equal(
+      (await fetch(`${base}/api/decision?id=p9&rev=${rev}&value=code`)).status,
+      404,
+    );
+    assert.equal(
+      (await fetch(`${base}/api/decision?id=f1&rev=${rev}&value=zzz`)).status,
+      400,
+    );
+    assert.equal(
+      (await fetch(`${base}/api/decision?id=f1&rev=old&value=code`)).status,
+      409,
+    );
+    assert.equal((await fetch(url, { method: "HEAD" })).status, 405);
+    assert.equal((await fetch(url, { method: "POST" })).status, 405);
+    assert.equal(lines(), 2);
+  });
+});
+
+test("serve: 결정 기록이 꺼져 있으면 /api/decision은 503, /api/decisions는 빈 배열이다", async () => {
+  await withDecisionServer(
+    DECISION_Q,
+    async (base) => {
+      assert.equal(
+        (await fetch(`${base}/api/decision?id=f1&rev=x&value=code`)).status,
+        503,
+      );
+      assert.deepEqual(await (await fetch(`${base}/api/decisions`)).json(), {
+        decisions: [],
+      });
+    },
+    "off",
+  );
+});
+
+/** 헤더를 마음대로 정해 GET을 보낸다. fetch는 Host·Origin을 바꾸지 못한다 */
+function rawGet(
+  port: number,
+  pathAndQuery: string,
+  headers: Record<string, string>,
+): Promise<{ status: number }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        path: pathAndQuery,
+        method: "GET",
+        headers: { host: `127.0.0.1:${port}`, ...headers },
+      },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}

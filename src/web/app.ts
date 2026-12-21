@@ -45,6 +45,7 @@ import {
   filterQuery,
   type FilterInput,
 } from "./search-filters.js";
+import { mountDecisionPanel } from "./decision-panel.js";
 import { mountSearchForm } from "./search-form.js";
 import { installListLeaveLog } from "./list-leave-log.js";
 import { installSearchLeaveLog } from "./search-leave-log.js";
@@ -201,6 +202,8 @@ interface LoadedSegment {
   readonly viewport: HTMLElement;
 }
 const segmentLoads = new WeakMap<HTMLElement, Promise<LoadedSegment | null>>();
+
+mountDecisionPanel(document.getElementById("decision-root")!);
 
 /** 입력줄은 컴포넌트가 소유한다. 여기서는 찾기 알림만 받는다 (ADR-0010). */
 const searchForm = mountSearchForm(

@@ -1,0 +1,208 @@
+import { appendFileSync, chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import path from "node:path";
+
+/**
+ * 화면에 띄우는 결정 질문과 그 답 (docs/spec/20261221-1200-decision-buttons.spec.md).
+ *
+ * 질문은 캐시 디렉터리의 `decisions.json`에 사람이나 에이전트가 손으로 적는다.
+ * 서버는 그 파일을 요청마다 읽어 화면에 넘기고, 화면에서 누른 답을
+ * `decisions.jsonl`에 한 줄씩 덧붙인다. 세션 파일은 건드리지 않는다.
+ */
+export interface DecisionOption {
+  readonly value: string;
+  readonly label: string;
+  readonly detail?: string;
+}
+
+export interface DecisionQuestion {
+  readonly id: string;
+  readonly title: string;
+  readonly body?: string;
+  readonly options: readonly DecisionOption[];
+}
+
+export interface DecisionView extends DecisionQuestion {
+  /** 질문 내용(제목·설명·보기)의 지문. 답 줄이 이 값을 함께 남기고, 같은 값의 답만 `answer`로 보인다 */
+  readonly rev: string;
+  /** 이 질문 내용에 대해 가장 나중에 누른 답. 없으면 null */
+  readonly answer: { readonly value: string; readonly at: string } | null;
+}
+
+export const DECISIONS_FILE = "decisions.json";
+export const DECISION_ANSWERS_FILE = "decisions.jsonl";
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** 질문 내용의 지문. 같은 id로 질문을 바꿔 올리면 값이 달라져 옛 답이 새 질문에 붙지 않는다 */
+export function revisionOf(q: DecisionQuestion): string {
+  const canonical = JSON.stringify([
+    q.title,
+    q.body ?? null,
+    q.options.map((o) => [o.value, o.label, o.detail ?? null]),
+  ]);
+  return createHash("sha256").update(canonical).digest("hex").slice(0, 12);
+}
+
+/** 질문 파일을 읽는다. 없으면 빈 목록, 형식이 틀리면 오류 문구를 낸다 */
+export function readQuestions(
+  dir: string,
+): { ok: true; questions: DecisionQuestion[] } | { ok: false; error: string } {
+  let text: string;
+  try {
+    text = readFileSync(path.join(dir, DECISIONS_FILE), "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { ok: true, questions: [] };
+    }
+    return {
+      ok: false,
+      error: `결정 파일을 읽지 못했습니다: ${(err as Error).message}`,
+    };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { ok: false, error: "결정 파일이 JSON이 아닙니다" };
+  }
+  if (!Array.isArray(raw))
+    return { ok: false, error: "결정 파일은 배열이어야 합니다" };
+  const questions: DecisionQuestion[] = [];
+  for (const q of raw as unknown[]) {
+    const o = q as Record<string, unknown>;
+    if (
+      typeof o?.id !== "string" ||
+      !ID.test(o.id) ||
+      typeof o.title !== "string" ||
+      (o.body !== undefined && typeof o.body !== "string") ||
+      !Array.isArray(o.options) ||
+      o.options.length === 0
+    ) {
+      return { ok: false, error: "결정 질문 형식이 틀렸습니다" };
+    }
+    const options: DecisionOption[] = [];
+    for (const p of o.options as unknown[]) {
+      const v = p as Record<string, unknown>;
+      if (
+        typeof v?.value !== "string" ||
+        !ID.test(v.value) ||
+        typeof v.label !== "string" ||
+        (v.detail !== undefined && typeof v.detail !== "string")
+      ) {
+        return { ok: false, error: "결정 보기 형식이 틀렸습니다" };
+      }
+      options.push({
+        value: v.value,
+        label: v.label,
+        ...(v.detail === undefined ? {} : { detail: v.detail }),
+      });
+    }
+    if (new Set(options.map((x) => x.value)).size !== options.length) {
+      return { ok: false, error: "결정 보기의 value가 겹칩니다" };
+    }
+    if (questions.some((x) => x.id === o.id)) {
+      return { ok: false, error: "결정 질문의 id가 겹칩니다" };
+    }
+    questions.push({
+      id: o.id,
+      title: o.title,
+      ...(o.body === undefined ? {} : { body: o.body }),
+      options,
+    });
+  }
+  return { ok: true, questions };
+}
+
+/** 답 기록에서 (id, rev)마다 가장 나중 답을 고른다. 읽을 수 없는 줄은 건너뛴다 */
+export function readAnswers(
+  dir: string,
+): Map<string, { value: string; at: string }> {
+  const latest = new Map<string, { value: string; at: string }>();
+  let text = "";
+  try {
+    text = readFileSync(path.join(dir, DECISION_ANSWERS_FILE), "utf8");
+  } catch {
+    return latest;
+  }
+  for (const line of text.split("\n")) {
+    if (line === "") continue;
+    try {
+      const o = JSON.parse(line) as Record<string, unknown>;
+      if (
+        typeof o.id === "string" &&
+        typeof o.rev === "string" &&
+        typeof o.value === "string" &&
+        typeof o.at === "string"
+      ) {
+        latest.set(`${o.id}\n${o.rev}`, { value: o.value, at: o.at });
+      }
+    } catch {
+      // 잘린 줄은 세지 않는다
+    }
+  }
+  return latest;
+}
+
+export function decisionViews(
+  dir: string,
+): { ok: true; decisions: DecisionView[] } | { ok: false; error: string } {
+  const q = readQuestions(dir);
+  if (!q.ok) return q;
+  const answers = readAnswers(dir);
+  return {
+    ok: true,
+    decisions: q.questions.map((x) => {
+      const rev = revisionOf(x);
+      return { ...x, rev, answer: answers.get(`${x.id}\n${rev}`) ?? null };
+    }),
+  };
+}
+
+/** 지금 떠 있는 질문·보기이고 화면이 본 질문 내용(`rev`)과 같을 때만 한 줄을 덧붙인다 */
+export function recordDecision(
+  dir: string,
+  id: string,
+  value: string,
+  rev: string,
+):
+  | { ok: true; at: string }
+  | { ok: false; status: 400 | 404 | 409 | 500; error: string } {
+  const q = readQuestions(dir);
+  if (!q.ok) return { ok: false, status: 500, error: q.error };
+  const question = q.questions.find((x) => x.id === id);
+  if (question === undefined) {
+    return { ok: false, status: 404, error: "떠 있는 결정이 아닙니다" };
+  }
+  const current = revisionOf(question);
+  if (rev !== current) {
+    return {
+      ok: false,
+      status: 409,
+      error: "질문이 바뀌었습니다. 화면을 새로 고치세요",
+    };
+  }
+  if (!question.options.some((o) => o.value === value)) {
+    return { ok: false, status: 400, error: "그 결정의 보기가 아닙니다" };
+  }
+  const at = new Date().toISOString();
+  const file = path.join(dir, DECISION_ANSWERS_FILE);
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    appendFileSync(
+      file,
+      JSON.stringify({ at, id, rev: current, value }) + "\n",
+      {
+        mode: 0o600,
+      },
+    );
+    chmodSync(file, 0o600);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 500,
+      error: `답을 남기지 못했습니다: ${(err as Error).message}`,
+    };
+  }
+  return { ok: true, at };
+}
