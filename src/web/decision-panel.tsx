@@ -12,6 +12,7 @@ export interface DecisionOptionView {
 
 export interface DecisionViewData {
   readonly id: string;
+  readonly rev: string;
   readonly title: string;
   readonly body?: string;
   readonly options: readonly DecisionOptionView[];
@@ -21,7 +22,7 @@ export interface DecisionViewData {
 export interface DecisionPanelProps {
   readonly decisions: readonly DecisionViewData[];
   readonly error: string | null;
-  readonly onChoose: (id: string, value: string) => void;
+  readonly onChoose: (id: string, rev: string, value: string) => void;
 }
 
 export function DecisionPanel(props: DecisionPanelProps) {
@@ -39,7 +40,7 @@ export function DecisionPanel(props: DecisionPanelProps) {
                 type="button"
                 key={o.value}
                 aria-pressed={d.answer?.value === o.value}
-                onClick={() => props.onChoose(d.id, o.value)}
+                onClick={() => props.onChoose(d.id, d.rev, o.value)}
               >
                 <b>{o.label}</b>
                 {o.detail !== undefined && <small>{o.detail}</small>}
@@ -60,7 +61,7 @@ export function mountDecisionPanel(root: HTMLElement): void {
       <DecisionPanel
         decisions={decisions}
         error={error}
-        onChoose={(id, value) => void choose(id, value)}
+        onChoose={(id, rev, value) => void choose(id, rev, value)}
       />,
       root,
     );
@@ -80,19 +81,25 @@ export function mountDecisionPanel(root: HTMLElement): void {
     }
     draw();
   }
-  async function choose(id: string, value: string): Promise<void> {
+  /** 실패해도 질문 목록을 다시 읽는다. 이미 내려간 질문의 버튼이 남지 않게 한다 */
+  async function failed(message: string): Promise<void> {
+    await load();
+    if (error === null) {
+      error = message;
+      draw();
+    }
+  }
+  async function choose(id: string, rev: string, value: string): Promise<void> {
     try {
-      const q = new URLSearchParams({ id, value });
+      const q = new URLSearchParams({ id, rev, value });
       const res = await fetch(`/api/decision?${q.toString()}`);
       if (!res.ok) {
         const body = (await res.json()) as { error?: string };
-        error = body.error ?? `기록하지 못했습니다 (${res.status})`;
-        draw();
+        await failed(body.error ?? `기록하지 못했습니다 (${res.status})`);
         return;
       }
     } catch {
-      error = "기록하지 못했습니다";
-      draw();
+      await failed("기록하지 못했습니다");
       return;
     }
     await load();

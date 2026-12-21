@@ -9,12 +9,19 @@ import {
   DECISIONS_FILE,
   decisionViews,
   recordDecision,
+  revisionOf,
 } from "./decisions.js";
 
 function dirWith(questions: unknown): string {
   const dir = mkdtempSync(path.join(tmpdir(), "sessgraph-decisions-"));
   writeFileSync(path.join(dir, DECISIONS_FILE), JSON.stringify(questions));
   return dir;
+}
+
+function revOf(dir: string): string {
+  const v = decisionViews(dir);
+  assert.ok(v.ok);
+  return v.decisions[0]!.rev;
 }
 
 const Q = [
@@ -36,8 +43,8 @@ test("질문 파일이 없으면 빈 목록이다", () => {
 
 test("떠 있는 보기를 누르면 한 줄이 남고 가장 나중 답이 보인다", () => {
   const dir = dirWith(Q);
-  assert.equal(recordDecision(dir, "f1", "code").ok, true);
-  assert.equal(recordDecision(dir, "f1", "hold").ok, true);
+  assert.equal(recordDecision(dir, "f1", "code", revOf(dir)).ok, true);
+  assert.equal(recordDecision(dir, "f1", "hold", revOf(dir)).ok, true);
   const v = decisionViews(dir);
   assert.ok(v.ok);
   assert.equal(v.decisions[0]!.answer!.value, "hold");
@@ -48,9 +55,9 @@ test("떠 있는 보기를 누르면 한 줄이 남고 가장 나중 답이 보�
 
 test("없는 질문은 404, 없는 보기는 400이고 기록하지 않는다", () => {
   const dir = dirWith(Q);
-  const a = recordDecision(dir, "p9", "code");
+  const a = recordDecision(dir, "p9", "code", "x");
   assert.ok(!a.ok && a.status === 404);
-  const b = recordDecision(dir, "f1", "spec");
+  const b = recordDecision(dir, "f1", "spec", revOf(dir));
   assert.ok(!b.ok && b.status === 400);
   const v = decisionViews(dir);
   assert.ok(v.ok && v.decisions[0]!.answer === null);
@@ -65,4 +72,39 @@ test("질문 파일 형식이 틀리면 오류를 내고 0건으로 읽지 않�
   const dir = mkdtempSync(path.join(tmpdir(), "sessgraph-decisions-"));
   writeFileSync(path.join(dir, DECISIONS_FILE), "{");
   assert.equal(decisionViews(dir).ok, false);
+});
+
+test("같은 id로 질문을 바꿔 올리면 옛 답은 새 질문에 붙지 않고 옛 지문의 기록은 거부된다", () => {
+  const dir = dirWith(Q);
+  const oldRev = revOf(dir);
+  assert.equal(recordDecision(dir, "f1", "code", oldRev).ok, true);
+  writeFileSync(
+    path.join(dir, DECISIONS_FILE),
+    JSON.stringify([
+      { id: "f1", title: "전혀 다른 새 질문", options: Q[0]!.options },
+    ]),
+  );
+  const v = decisionViews(dir);
+  assert.ok(v.ok);
+  assert.equal(v.decisions[0]!.answer, null);
+  assert.notEqual(v.decisions[0]!.rev, oldRev);
+  const r = recordDecision(dir, "f1", "code", oldRev);
+  assert.ok(!r.ok && r.status === 409);
+  assert.equal(revisionOf(Q[0]! as never) === oldRev, true);
+});
+
+test("질문 id나 보기 value가 겹치면 형식 오류다", () => {
+  const dup = [Q[0], { ...Q[0], title: "다른 제목" }];
+  assert.equal(decisionViews(dirWith(dup)).ok, false);
+  const opts = [
+    {
+      id: "d",
+      title: "t",
+      options: [
+        { value: "x", label: "a" },
+        { value: "x", label: "b" },
+      ],
+    },
+  ];
+  assert.equal(decisionViews(dirWith(opts)).ok, false);
 });

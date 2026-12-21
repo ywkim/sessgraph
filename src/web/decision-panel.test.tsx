@@ -24,6 +24,7 @@ test("보기마다 버튼이 있고 고른 답이 눌린 상태이며 누르면 
     decisions: [
       {
         id: "f1",
+        rev: "abc",
         title: "잠금 대기",
         options: [
           { value: "code", label: "고침" },
@@ -33,7 +34,7 @@ test("보기마다 버튼이 있고 고른 답이 눌린 상태이며 누르면 
       },
     ],
     error: null,
-    onChoose: (id, value) => calls.push([id, value]),
+    onChoose: (id, rev, value) => calls.push([id, rev, value]),
   });
   const buttons = findAll(tree, (v) => v.type === "button") as VNode<{
     "aria-pressed": boolean;
@@ -45,5 +46,5 @@ test("보기마다 버튼이 있고 고른 답이 눌린 상태이며 누르면 
     [false, true],
   );
   buttons[0]!.props.onClick();
-  assert.deepEqual(calls, [["f1", "code"]]);
+  assert.deepEqual(calls, [["f1", "abc", "code"]]);
 });

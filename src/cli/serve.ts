@@ -488,10 +488,18 @@ export function createRequestHandler(
         sendJson(res, 503, { error: "결정 기록이 꺼져 있습니다" });
         return;
       }
+      // 사람이 이 화면에서 누른 요청만 받는다. 다른 사이트가 사람 대신 답을 남기거나
+      // (교차 출처), 이름을 바꿔 들어오는 요청(DNS rebinding)은 막는다
+      const refusal = sameOriginRefusal(req);
+      if (refusal !== null) {
+        sendJson(res, 403, { error: refusal });
+        return;
+      }
       const r = recordDecision(
         decisionDir,
         url.searchParams.get("id") ?? "",
         url.searchParams.get("value") ?? "",
+        url.searchParams.get("rev") ?? "",
       );
       if (!r.ok) {
         sendJson(res, r.status, { error: r.error });
@@ -888,6 +896,27 @@ async function serveStatic(pathname: string, res: ServerResponse) {
   } catch {
     sendJson(res, 404, { error: "찾을 수 없습니다" });
   }
+}
+
+/**
+ * 기록을 남기는 요청이 이 화면에서 온 것인지 본다. 거절 사유를 돌려주고 통과면 null이다.
+ * 헤더가 없는 로컬 도구(curl)는 통과한다. 브라우저는 `Sec-Fetch-Site`·`Origin`을 늘 싣는다.
+ */
+export function sameOriginRefusal(req: IncomingMessage): string | null {
+  const port = req.socket.localPort;
+  const host = req.headers.host ?? "";
+  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
+    return "이 주소로는 기록할 수 없습니다";
+  }
+  const site = req.headers["sec-fetch-site"];
+  if (site !== undefined && site !== "same-origin") {
+    return "다른 출처의 요청은 기록할 수 없습니다";
+  }
+  const origin = req.headers.origin;
+  if (origin !== undefined && origin !== `http://${host}`) {
+    return "다른 출처의 요청은 기록할 수 없습니다";
+  }
+  return null;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

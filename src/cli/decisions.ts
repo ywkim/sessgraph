@@ -1,4 +1,5 @@
 import { appendFileSync, chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 /**
@@ -22,7 +23,9 @@ export interface DecisionQuestion {
 }
 
 export interface DecisionView extends DecisionQuestion {
-  /** 가장 나중에 누른 답. 없으면 null */
+  /** 질문 내용(제목·설명·보기)의 지문. 답 줄이 이 값을 함께 남기고, 같은 값의 답만 `answer`로 보인다 */
+  readonly rev: string;
+  /** 이 질문 내용에 대해 가장 나중에 누른 답. 없으면 null */
   readonly answer: { readonly value: string; readonly at: string } | null;
 }
 
@@ -30,6 +33,16 @@ export const DECISIONS_FILE = "decisions.json";
 export const DECISION_ANSWERS_FILE = "decisions.jsonl";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** 질문 내용의 지문. 같은 id로 질문을 바꿔 올리면 값이 달라져 옛 답이 새 질문에 붙지 않는다 */
+export function revisionOf(q: DecisionQuestion): string {
+  const canonical = JSON.stringify([
+    q.title,
+    q.body ?? null,
+    q.options.map((o) => [o.value, o.label, o.detail ?? null]),
+  ]);
+  return createHash("sha256").update(canonical).digest("hex").slice(0, 12);
+}
 
 /** 질문 파일을 읽는다. 없으면 빈 목록, 형식이 틀리면 오류 문구를 낸다 */
 export function readQuestions(
@@ -85,6 +98,12 @@ export function readQuestions(
         ...(v.detail === undefined ? {} : { detail: v.detail }),
       });
     }
+    if (new Set(options.map((x) => x.value)).size !== options.length) {
+      return { ok: false, error: "결정 보기의 value가 겹칩니다" };
+    }
+    if (questions.some((x) => x.id === o.id)) {
+      return { ok: false, error: "결정 질문의 id가 겹칩니다" };
+    }
     questions.push({
       id: o.id,
       title: o.title,
@@ -95,7 +114,7 @@ export function readQuestions(
   return { ok: true, questions };
 }
 
-/** 답 기록에서 질문마다 가장 나중 답을 고른다. 읽을 수 없는 줄은 건너뛴다 */
+/** 답 기록에서 (id, rev)마다 가장 나중 답을 고른다. 읽을 수 없는 줄은 건너뛴다 */
 export function readAnswers(
   dir: string,
 ): Map<string, { value: string; at: string }> {
@@ -112,10 +131,11 @@ export function readAnswers(
       const o = JSON.parse(line) as Record<string, unknown>;
       if (
         typeof o.id === "string" &&
+        typeof o.rev === "string" &&
         typeof o.value === "string" &&
         typeof o.at === "string"
       ) {
-        latest.set(o.id, { value: o.value, at: o.at });
+        latest.set(`${o.id}\n${o.rev}`, { value: o.value, at: o.at });
       }
     } catch {
       // 잘린 줄은 세지 않는다
@@ -132,26 +152,35 @@ export function decisionViews(
   const answers = readAnswers(dir);
   return {
     ok: true,
-    decisions: q.questions.map((x) => ({
-      ...x,
-      answer: answers.get(x.id) ?? null,
-    })),
+    decisions: q.questions.map((x) => {
+      const rev = revisionOf(x);
+      return { ...x, rev, answer: answers.get(`${x.id}\n${rev}`) ?? null };
+    }),
   };
 }
 
-/** 지금 떠 있는 질문과 보기일 때만 한 줄을 덧붙인다 */
+/** 지금 떠 있는 질문·보기이고 화면이 본 질문 내용(`rev`)과 같을 때만 한 줄을 덧붙인다 */
 export function recordDecision(
   dir: string,
   id: string,
   value: string,
+  rev: string,
 ):
   | { ok: true; at: string }
-  | { ok: false; status: 400 | 404 | 500; error: string } {
+  | { ok: false; status: 400 | 404 | 409 | 500; error: string } {
   const q = readQuestions(dir);
   if (!q.ok) return { ok: false, status: 500, error: q.error };
   const question = q.questions.find((x) => x.id === id);
   if (question === undefined) {
     return { ok: false, status: 404, error: "떠 있는 결정이 아닙니다" };
+  }
+  const current = revisionOf(question);
+  if (rev !== current) {
+    return {
+      ok: false,
+      status: 409,
+      error: "질문이 바뀌었습니다. 화면을 새로 고치세요",
+    };
   }
   if (!question.options.some((o) => o.value === value)) {
     return { ok: false, status: 400, error: "그 결정의 보기가 아닙니다" };
@@ -160,9 +189,13 @@ export function recordDecision(
   const file = path.join(dir, DECISION_ANSWERS_FILE);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    appendFileSync(file, JSON.stringify({ at, id, value }) + "\n", {
-      mode: 0o600,
-    });
+    appendFileSync(
+      file,
+      JSON.stringify({ at, id, rev: current, value }) + "\n",
+      {
+        mode: 0o600,
+      },
+    );
     chmodSync(file, 0o600);
   } catch (err) {
     return {
