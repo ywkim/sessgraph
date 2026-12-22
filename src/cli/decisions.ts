@@ -12,13 +12,13 @@ import path from "node:path";
 export interface DecisionOption {
   readonly value: string;
   readonly label: string;
-  readonly detail?: string;
+  readonly detail: string;
 }
 
 export interface DecisionQuestion {
   readonly id: string;
   readonly title: string;
-  readonly body?: string;
+  readonly body: string;
   readonly options: readonly DecisionOption[];
 }
 
@@ -45,8 +45,8 @@ function startsWithId(title: string, id: string): boolean {
 export function revisionOf(q: DecisionQuestion): string {
   const canonical = JSON.stringify([
     q.title,
-    q.body ?? null,
-    q.options.map((o) => [o.value, o.label, o.detail ?? null]),
+    q.body,
+    q.options.map((o) => [o.value, o.label, o.detail]),
   ]);
   return createHash("sha256").update(canonical).digest("hex").slice(0, 12);
 }
@@ -104,15 +104,23 @@ export function readQuestions(
     const options: DecisionOption[] = [];
     for (const p of o.options as unknown[]) {
       const v = p as Record<string, unknown>;
-      if (
-        typeof v?.value !== "string" ||
-        !ID.test(v.value) ||
-        typeof v.label !== "string" ||
-        v.label.trim() === "" ||
-        typeof v.detail !== "string" ||
-        v.detail.trim() === ""
-      ) {
-        return { ok: false, error: "결정 보기 형식이 틀렸습니다" };
+      if (typeof v?.value !== "string" || !ID.test(v.value)) {
+        return {
+          ok: false,
+          error: `결정 질문 ${o.id}의 보기 value 형식이 틀렸습니다`,
+        };
+      }
+      if (typeof v.label !== "string" || v.label.trim() === "") {
+        return {
+          ok: false,
+          error: `결정 질문 ${o.id}의 보기 ${v.value}의 label이 비었습니다`,
+        };
+      }
+      if (typeof v.detail !== "string" || v.detail.trim() === "") {
+        return {
+          ok: false,
+          error: `결정 질문 ${o.id}의 보기 ${v.value}의 설명(detail)이 비었습니다`,
+        };
       }
       options.push({
         value: v.value,
@@ -129,7 +137,7 @@ export function readQuestions(
     questions.push({
       id: o.id,
       title: o.title,
-      ...(o.body === undefined ? {} : { body: o.body }),
+      body: o.body,
       options,
     });
   }

@@ -132,6 +132,11 @@ test("설명·보기 설명이 비었거나 제목이 질문 id로 시작하면 
   for (const b of bad) {
     assert.equal(decisionViews(dirWith([b])).ok, false, JSON.stringify(b));
   }
+  // 오류 문구는 질문 id와 칸을 말한다
+  const r = decisionViews(
+    dirWith([{ ...ok, options: [{ ...opt, detail: "" }] }]),
+  );
+  assert.ok(!r.ok && r.error.includes("f1") && r.error.includes("detail"));
   // id를 낱말 일부로 품은 제목은 식별자로 보지 않는다
   const okTitle = { ...ok, id: "f", title: "fix 여부" };
   assert.equal(decisionViews(dirWith([okTitle])).ok, true);
