@@ -1488,6 +1488,24 @@ test("runServe: 준 경로가 전부 없으면 서버를 띄우지 않고 종료
   assert.match(errors.join("\n"), /파일을 찾을 수 없습니다/);
 });
 
+test("runServe: --allowed-host가 비었거나 포트가 범위 밖이면 서버를 띄우지 않고 종료 코드 2", async () => {
+  const session = path.join(fixturesDir, "compact-split.anon.jsonl");
+  for (const [value, message] of [
+    [",", /값이 비었습니다/],
+    ["a.example:99999", /범위\(1~65535\)/],
+    ["*", /올바르지 않습니다/],
+  ] as const) {
+    const errors: string[] = [];
+    const code = await runServe(
+      [session, "--port", "0", "--allowed-host", value],
+      () => {},
+      (line) => errors.push(line),
+    );
+    assert.equal(code, 2, value);
+    assert.match(errors.join("\n"), message);
+  }
+});
+
 test("runServe: 파일 경로가 없으면 종료 코드 2", async () => {
   const errors: string[] = [];
   const code = await runServe(
