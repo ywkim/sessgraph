@@ -12,13 +12,13 @@ import path from "node:path";
 export interface DecisionOption {
   readonly value: string;
   readonly label: string;
-  readonly detail?: string;
+  readonly detail: string;
 }
 
 export interface DecisionQuestion {
   readonly id: string;
   readonly title: string;
-  readonly body?: string;
+  readonly body: string;
   readonly options: readonly DecisionOption[];
 }
 
@@ -34,12 +34,19 @@ export const DECISION_ANSWERS_FILE = "decisions.jsonl";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** 제목이 질문 id(`f1` 같은 식별자)로 시작하면 읽는 사람이 무엇인지 알 수 없다 */
+function startsWithId(title: string, id: string): boolean {
+  const t = title.trim().toLowerCase();
+  const i = id.toLowerCase();
+  return t === i || (t.startsWith(i) && !/[a-z0-9_-]/.test(t[i.length]!));
+}
+
 /** 질문 내용의 지문. 같은 id로 질문을 바꿔 올리면 값이 달라져 옛 답이 새 질문에 붙지 않는다 */
 export function revisionOf(q: DecisionQuestion): string {
   const canonical = JSON.stringify([
     q.title,
-    q.body ?? null,
-    q.options.map((o) => [o.value, o.label, o.detail ?? null]),
+    q.body,
+    q.options.map((o) => [o.value, o.label, o.detail]),
   ]);
   return createHash("sha256").update(canonical).digest("hex").slice(0, 12);
 }
@@ -81,21 +88,44 @@ export function readQuestions(
     ) {
       return { ok: false, error: "결정 질문 형식이 틀렸습니다" };
     }
+    // 읽는 사람이 맥락 없이 정할 수 있어야 한다. 형식만 가리며, 글이 이해되는지는 못 가린다
+    if (typeof o.body !== "string" || o.body.trim() === "") {
+      return {
+        ok: false,
+        error: `결정 질문 ${o.id}의 설명(body)이 비었습니다`,
+      };
+    }
+    if (o.title.trim() === "" || startsWithId(o.title, o.id)) {
+      return {
+        ok: false,
+        error: `결정 질문 ${o.id}의 제목이 비었거나 질문 id로 시작합니다`,
+      };
+    }
     const options: DecisionOption[] = [];
     for (const p of o.options as unknown[]) {
       const v = p as Record<string, unknown>;
-      if (
-        typeof v?.value !== "string" ||
-        !ID.test(v.value) ||
-        typeof v.label !== "string" ||
-        (v.detail !== undefined && typeof v.detail !== "string")
-      ) {
-        return { ok: false, error: "결정 보기 형식이 틀렸습니다" };
+      if (typeof v?.value !== "string" || !ID.test(v.value)) {
+        return {
+          ok: false,
+          error: `결정 질문 ${o.id}의 보기 value 형식이 틀렸습니다`,
+        };
+      }
+      if (typeof v.label !== "string" || v.label.trim() === "") {
+        return {
+          ok: false,
+          error: `결정 질문 ${o.id}의 보기 ${v.value}의 label이 비었습니다`,
+        };
+      }
+      if (typeof v.detail !== "string" || v.detail.trim() === "") {
+        return {
+          ok: false,
+          error: `결정 질문 ${o.id}의 보기 ${v.value}의 설명(detail)이 비었습니다`,
+        };
       }
       options.push({
         value: v.value,
         label: v.label,
-        ...(v.detail === undefined ? {} : { detail: v.detail }),
+        detail: v.detail,
       });
     }
     if (new Set(options.map((x) => x.value)).size !== options.length) {
@@ -107,7 +137,7 @@ export function readQuestions(
     questions.push({
       id: o.id,
       title: o.title,
-      ...(o.body === undefined ? {} : { body: o.body }),
+      body: o.body,
       options,
     });
   }

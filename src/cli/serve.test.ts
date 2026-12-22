@@ -1752,9 +1752,10 @@ const DECISION_Q = [
   {
     id: "f1",
     title: "잠금 대기",
+    body: "설명",
     options: [
-      { value: "code", label: "고침" },
-      { value: "hold", label: "둠" },
+      { value: "code", label: "고침", detail: "약 5줄" },
+      { value: "hold", label: "둠", detail: "아무것도 안 함" },
     ],
   },
 ];

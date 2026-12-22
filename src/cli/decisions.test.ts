@@ -31,7 +31,7 @@ const Q = [
     body: "설명",
     options: [
       { value: "code", label: "코드를 고침", detail: "약 5줄" },
-      { value: "hold", label: "둠" },
+      { value: "hold", label: "둠", detail: "아무것도 안 함" },
     ],
   },
 ];
@@ -81,7 +81,12 @@ test("같은 id로 질문을 바꿔 올리면 옛 답은 새 질문에 붙지 �
   writeFileSync(
     path.join(dir, DECISIONS_FILE),
     JSON.stringify([
-      { id: "f1", title: "전혀 다른 새 질문", options: Q[0]!.options },
+      {
+        id: "f1",
+        title: "전혀 다른 새 질문",
+        body: "새 설명",
+        options: Q[0]!.options,
+      },
     ]),
   );
   const v = decisionViews(dir);
@@ -100,11 +105,39 @@ test("질문 id나 보기 value가 겹치면 형식 오류다", () => {
     {
       id: "d",
       title: "t",
+      body: "설명",
       options: [
-        { value: "x", label: "a" },
-        { value: "x", label: "b" },
+        { value: "x", label: "a", detail: "가" },
+        { value: "x", label: "b", detail: "나" },
       ],
     },
   ];
   assert.equal(decisionViews(dirWith(opts)).ok, false);
+});
+
+test("설명·보기 설명이 비었거나 제목이 질문 id로 시작하면 형식 오류다", () => {
+  const opt = { value: "x", label: "a", detail: "가" };
+  const ok = { id: "f1", title: "잠금 대기", body: "설명", options: [opt] };
+  assert.equal(decisionViews(dirWith([ok])).ok, true);
+  const bad: unknown[] = [
+    { ...ok, body: undefined },
+    { ...ok, body: "  " },
+    { ...ok, title: "f1 잠금 대기" },
+    { ...ok, title: "F1: 잠금 대기" },
+    { ...ok, title: " " },
+    { ...ok, options: [{ ...opt, detail: undefined }] },
+    { ...ok, options: [{ ...opt, detail: "" }] },
+    { ...ok, options: [{ ...opt, label: " " }] },
+  ];
+  for (const b of bad) {
+    assert.equal(decisionViews(dirWith([b])).ok, false, JSON.stringify(b));
+  }
+  // 오류 문구는 질문 id와 칸을 말한다
+  const r = decisionViews(
+    dirWith([{ ...ok, options: [{ ...opt, detail: "" }] }]),
+  );
+  assert.ok(!r.ok && r.error.includes("f1") && r.error.includes("detail"));
+  // id를 낱말 일부로 품은 제목은 식별자로 보지 않는다
+  const okTitle = { ...ok, id: "f", title: "fix 여부" };
+  assert.equal(decisionViews(dirWith([okTitle])).ok, true);
 });
