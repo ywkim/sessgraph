@@ -798,6 +798,7 @@ button.copy {
 }
 .decision p {
   margin: 0;
+  white-space: pre-line;
 }
 .decision-options {
   display: flex;
@@ -819,6 +820,7 @@ button.copy {
 }
 .decision-options button small {
   color: var(--muted);
+  white-space: pre-line;
 }
 .decision-options button[aria-pressed="true"] {
   border-color: var(--fg);
