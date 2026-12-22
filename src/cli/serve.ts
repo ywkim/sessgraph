@@ -944,7 +944,21 @@ export function parseAllowedHosts(
         error: `--allowed-host 값이 올바르지 않습니다: ${part.trim()} (호스트 이름이나 호스트:포트만, 쉼표로 구분)`,
       };
     }
+    const port = h.split(":")[1];
+    if (port !== undefined && (Number(port) < 1 || Number(port) > 65535)) {
+      return {
+        ok: false,
+        error: `--allowed-host의 포트가 범위(1~65535)를 벗어났습니다: ${part.trim()}`,
+      };
+    }
     hosts.push(h);
+  }
+  // 값을 줬는데 하나도 못 읽었으면 허용을 넣었다고 믿는 운영자에게 침묵하지 않는다
+  if (hosts.length === 0) {
+    return {
+      ok: false,
+      error: "--allowed-host 값이 비었습니다 (호스트 이름이나 호스트:포트)",
+    };
   }
   return { ok: true, hosts };
 }

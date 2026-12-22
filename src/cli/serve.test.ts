@@ -1488,6 +1488,24 @@ test("runServe: 준 경로가 전부 없으면 서버를 띄우지 않고 종료
   assert.match(errors.join("\n"), /파일을 찾을 수 없습니다/);
 });
 
+test("runServe: --allowed-host가 비었거나 포트가 범위 밖이면 서버를 띄우지 않고 종료 코드 2", async () => {
+  const session = path.join(fixturesDir, "compact-split.anon.jsonl");
+  for (const [value, message] of [
+    [",", /값이 비었습니다/],
+    ["a.example:99999", /범위\(1~65535\)/],
+    ["*", /올바르지 않습니다/],
+  ] as const) {
+    const errors: string[] = [];
+    const code = await runServe(
+      [session, "--port", "0", "--allowed-host", value],
+      () => {},
+      (line) => errors.push(line),
+    );
+    assert.equal(code, 2, value);
+    assert.match(errors.join("\n"), message);
+  }
+});
+
 test("runServe: 파일 경로가 없으면 종료 코드 2", async () => {
   const errors: string[] = [];
   const code = await runServe(
@@ -1885,9 +1903,21 @@ test("serve: --allowed-host 값의 형식을 검사한다", () => {
     ok: true,
     hosts: ["a.example", "b.example:8443"],
   });
-  for (const bad of ["*", "http://a.example", "a.example/x", "a b", "-a"]) {
-    assert.equal(parseAllowedHosts(bad).ok, false, bad);
+  for (const bad of [
+    "*",
+    "http://a.example",
+    "a.example/x",
+    "a b",
+    "-a",
+    "",
+    ",",
+    " , ",
+    "a.example:0",
+    "a.example:99999",
+  ]) {
+    assert.equal(parseAllowedHosts(bad).ok, false, JSON.stringify(bad));
   }
+  assert.equal(parseAllowedHosts("a.example:65535").ok, true);
 });
 
 test("serve: 결정 기록이 꺼져 있으면 /api/decision은 503, /api/decisions는 빈 배열이다", async () => {
