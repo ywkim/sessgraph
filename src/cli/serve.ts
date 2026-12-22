@@ -301,6 +301,7 @@ export function createRequestHandler(
   search: SearchIndexClient | null = null,
   searchLog: SearchLog | null = null,
   decisionDir: string | null = null,
+  allowedHosts: readonly string[] = [],
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const byPath = new Map<string, SessionEntry>();
   for (const entry of registry.values()) byPath.set(entry.filePath, entry);
@@ -490,7 +491,7 @@ export function createRequestHandler(
       }
       // 사람이 이 화면에서 누른 요청만 받는다. 다른 사이트가 사람 대신 답을 남기거나
       // (교차 출처), 이름을 바꿔 들어오는 요청(DNS rebinding)은 막는다
-      const refusal = sameOriginRefusal(req);
+      const refusal = sameOriginRefusal(req, allowedHosts);
       if (refusal !== null) {
         sendJson(res, 403, { error: refusal });
         return;
@@ -902,10 +903,14 @@ async function serveStatic(pathname: string, res: ServerResponse) {
  * 기록을 남기는 요청이 이 화면에서 온 것인지 본다. 거절 사유를 돌려주고 통과면 null이다.
  * 헤더가 없는 로컬 도구(curl)는 통과한다. 브라우저는 `Sec-Fetch-Site`·`Origin`을 늘 싣는다.
  */
-export function sameOriginRefusal(req: IncomingMessage): string | null {
+export function sameOriginRefusal(
+  req: IncomingMessage,
+  allowedHosts: readonly string[] = [],
+): string | null {
   const port = req.socket.localPort;
-  const host = req.headers.host ?? "";
-  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
+  const host = (req.headers.host ?? "").toLowerCase();
+  const loopback = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+  if (!loopback && !allowedHosts.includes(host)) {
     return "이 주소로는 기록할 수 없습니다";
   }
   const site = req.headers["sec-fetch-site"];
@@ -913,10 +918,35 @@ export function sameOriginRefusal(req: IncomingMessage): string | null {
     return "다른 출처의 요청은 기록할 수 없습니다";
   }
   const origin = req.headers.origin;
-  if (origin !== undefined && origin !== `http://${host}`) {
+  // 프록시(tailscale serve 등)를 거친 허용 주소는 https로 들어온다
+  const originOk =
+    origin === undefined ||
+    origin === `http://${host}` ||
+    (!loopback && origin === `https://${host}`);
+  if (!originOk) {
     return "다른 출처의 요청은 기록할 수 없습니다";
   }
   return null;
+}
+
+/** `--allowed-host` 값(쉼표로 구분한 Host 헤더 값)을 검사해 목록으로 만든다. 잘못된 값은 오류 문구를 낸다 */
+export function parseAllowedHosts(
+  raw: string | undefined,
+): { ok: true; hosts: string[] } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, hosts: [] };
+  const hosts: string[] = [];
+  for (const part of raw.split(",")) {
+    const h = part.trim().toLowerCase();
+    if (h === "") continue;
+    if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/.test(h)) {
+      return {
+        ok: false,
+        error: `--allowed-host 값이 올바르지 않습니다: ${part.trim()} (호스트 이름이나 호스트:포트만, 쉼표로 구분)`,
+      };
+    }
+    hosts.push(h);
+  }
+  return { ok: true, hosts };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -960,7 +990,11 @@ export function runServe(
   log: (line: string) => void = (line) => console.log(line),
   logError: (line: string) => void = (line) => console.error(line),
 ): Promise<number> {
-  let values: { port?: string; "cache-dir"?: string };
+  let values: {
+    port?: string;
+    "cache-dir"?: string;
+    "allowed-host"?: string;
+  };
   let positionals: string[];
   try {
     ({ values, positionals } = parseArgs({
@@ -969,6 +1003,7 @@ export function runServe(
       options: {
         port: { type: "string" },
         "cache-dir": { type: "string" },
+        "allowed-host": { type: "string" },
       },
     }));
   } catch (err) {
@@ -991,6 +1026,12 @@ export function runServe(
     }
   }
 
+  const allowed = parseAllowedHosts(values["allowed-host"]);
+  if (!allowed.ok) {
+    logError(allowed.error);
+    return Promise.resolve(2);
+  }
+
   const registry = registerSessions(files);
   const failed = [...registry.values()].filter((e) => e.failure);
   // 보여줄 수 있는 세션이 하나도 없으면 기동하지 않는다. 일부만 없으면
@@ -1008,7 +1049,7 @@ export function runServe(
   });
   const searchLog = new FileSearchLog(cacheDir, logError);
   const server = createServer(
-    createRequestHandler(registry, search, searchLog, cacheDir),
+    createRequestHandler(registry, search, searchLog, cacheDir, allowed.hosts),
   );
 
   return new Promise<number>((resolve) => {

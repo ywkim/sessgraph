@@ -23,6 +23,7 @@ import {
   ISSUED_SEARCH_LIMIT,
   createRequestHandler,
   isStale,
+  parseAllowedHosts,
   registerSessions,
   runServe,
   sessionIdOf,
@@ -1720,6 +1721,7 @@ async function withDecisionServer(
   questions: unknown,
   body: (base: string, dir: string, port: number) => Promise<void>,
   decisionDir: "dir" | "off" = "dir",
+  allowedHosts: readonly string[] = [],
 ): Promise<void> {
   const dir = mkdtempSync(path.join(tmpdir(), "sessgraph-decisions-http-"));
   if (questions !== undefined) {
@@ -1733,6 +1735,7 @@ async function withDecisionServer(
       null,
       null,
       decisionDir === "dir" ? dir : null,
+      allowedHosts,
     ),
   );
   await new Promise<void>((resolve) =>
@@ -1827,6 +1830,64 @@ test("serve: /api/decision은 같은 출처 클릭과 헤더 없는 도구만 �
     assert.equal((await fetch(url, { method: "POST" })).status, 405);
     assert.equal(lines(), 2);
   });
+});
+
+test("serve: --allowed-host의 주소는 https Origin으로도 기록하고 그 밖의 주소·Origin은 거부한다", async () => {
+  await withDecisionServer(
+    DECISION_Q,
+    async (base, dir, port) => {
+      const rev = (
+        (await (await fetch(`${base}/api/decisions`)).json()) as {
+          decisions: { rev: string }[];
+        }
+      ).decisions[0]!.rev;
+      const target = `/api/decision?id=f1&rev=${rev}&value=code`;
+      const log = path.join(dir, "decisions.jsonl");
+      const lines = () =>
+        existsSync(log)
+          ? readFileSync(log, "utf8").trim().split("\n").length
+          : 0;
+      const proxied = {
+        host: "alias.example",
+        "sec-fetch-site": "same-origin",
+        origin: "https://alias.example",
+      };
+      // 거부: 허용 목록 밖의 Host, 허용 주소에 다른 Origin·교차 출처, 대소문자만 다른 Host는 통과
+      for (const headers of [
+        { ...proxied, host: "evil.example", origin: "https://evil.example" },
+        { ...proxied, origin: "https://evil.example" },
+        { ...proxied, "sec-fetch-site": "cross-site" },
+        // loopback은 https Origin을 받지 않는다
+        {
+          host: `127.0.0.1:${port}`,
+          origin: `https://127.0.0.1:${port}`,
+        },
+      ]) {
+        assert.equal((await rawGet(port, target, headers)).status, 403);
+      }
+      assert.equal(lines(), 0);
+      assert.equal((await rawGet(port, target, proxied)).status, 200);
+      assert.equal(
+        (await rawGet(port, target, { ...proxied, host: "Alias.Example" }))
+          .status,
+        200,
+      );
+      assert.equal(lines(), 2);
+    },
+    "dir",
+    ["alias.example"],
+  );
+});
+
+test("serve: --allowed-host 값의 형식을 검사한다", () => {
+  assert.deepEqual(parseAllowedHosts(undefined), { ok: true, hosts: [] });
+  assert.deepEqual(parseAllowedHosts(" A.example , b.example:8443 ,"), {
+    ok: true,
+    hosts: ["a.example", "b.example:8443"],
+  });
+  for (const bad of ["*", "http://a.example", "a.example/x", "a b", "-a"]) {
+    assert.equal(parseAllowedHosts(bad).ok, false, bad);
+  }
 });
 
 test("serve: 결정 기록이 꺼져 있으면 /api/decision은 503, /api/decisions는 빈 배열이다", async () => {

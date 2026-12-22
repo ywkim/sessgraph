@@ -183,6 +183,14 @@ export const COMMANDS: readonly CommandDescriptor[] = [
         description:
           "검색 색인을 둘 디렉터리. 없으면 $XDG_CACHE_HOME/sessgraph, XDG_CACHE_HOME이 없으면 ~/.cache/sessgraph",
       },
+      {
+        name: "allowed-host",
+        type: "string",
+        required: false,
+        default: null,
+        description:
+          "프록시를 거쳐 들어오는 주소에서도 화면의 결정 버튼이 답을 남기게 허용할 Host 헤더 값(쉼표로 여러 개, 호스트 또는 호스트:포트). 없으면 127.0.0.1·localhost에서만 남긴다",
+      },
     ],
     example: "sessgraph serve session.jsonl --port 7377",
   },
