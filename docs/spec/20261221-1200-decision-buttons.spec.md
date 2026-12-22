@@ -1,7 +1,7 @@
 ---
 slug: 20261221-1200-decision-buttons
 status: Current
-updated: 2026-12-21
+updated: 2026-12-22
 related:
   prd: docs/prd/20260902-0420-serve-command.prd.md
   design: docs/design/20260905-0641-multi-session-serve.tdd.md
@@ -15,7 +15,7 @@ related:
 
 ## 데이터 모델
 
-둘 다 `serve`의 캐시 디렉터리(`--cache-dir`, 검색 기록과 같은 곳)에 있다.
+둘 다 `serve`의 캐시 디렉터리에 있다. `--cache-dir`로 정하고, 안 주면 `$XDG_CACHE_HOME/sessgraph`(없으면 `~/.cache/sessgraph`)다. 검색 기록(`search-log.jsonl`)과 같은 곳이다.
 
 - `decisions.json`: 지금 띄울 질문의 배열. 손으로 쓴다. 서버는 요청마다 다시 읽으므로 재시작이 필요 없다
   - 질문: `id`(영문·숫자·`_`·`-` 1–64자), `title`, `body`(선택), `options`(1개 이상)
@@ -56,6 +56,8 @@ related:
 ## 읽는 법
 
 질문을 올리는 쪽은 `GET /api/decisions`로 그 질문의 `answer`를 읽는다(`rev`가 맞는 답만 나온다). 파일을 직접 읽으면 `decisions.jsonl`에서 `id`와 `rev`가 모두 같은 마지막 줄이 이 질문의 답이다. `rev`를 직접 계산할 필요가 없도록 API를 권한다. 처리한 질문은 `decisions.json`에서 지운다.
+
+같은 `id`로 내용(제목·설명·보기)까지 똑같은 질문을 다시 올리면 `rev`가 같아서 같은 질문으로 본다. 옛 답이 눌린 채 다시 보이고, 언제 누른 답인지는 `answer.at`으로 가린다. 다시 묻는 것이면 제목이나 설명을 바꿔 올린다.
 
 ## 엣지 케이스 & 에러 처리
 
