@@ -1885,9 +1885,21 @@ test("serve: --allowed-host 값의 형식을 검사한다", () => {
     ok: true,
     hosts: ["a.example", "b.example:8443"],
   });
-  for (const bad of ["*", "http://a.example", "a.example/x", "a b", "-a"]) {
-    assert.equal(parseAllowedHosts(bad).ok, false, bad);
+  for (const bad of [
+    "*",
+    "http://a.example",
+    "a.example/x",
+    "a b",
+    "-a",
+    "",
+    ",",
+    " , ",
+    "a.example:0",
+    "a.example:99999",
+  ]) {
+    assert.equal(parseAllowedHosts(bad).ok, false, JSON.stringify(bad));
   }
+  assert.equal(parseAllowedHosts("a.example:65535").ok, true);
 });
 
 test("serve: 결정 기록이 꺼져 있으면 /api/decision은 503, /api/decisions는 빈 배열이다", async () => {
