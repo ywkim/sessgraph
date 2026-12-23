@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { VNode } from "preact";
-import { DecisionPanel } from "./decision-panel.js";
+import { DecisionPanel, guardedPoll } from "./decision-panel.js";
 
 function findAll(node: unknown, match: (v: VNode) => boolean): VNode[] {
   if (Array.isArray(node)) return node.flatMap((n) => findAll(n, match));
@@ -47,4 +47,49 @@ test("보기마다 버튼이 있고 고른 답이 눌린 상태이며 누르면 
   );
   buttons[0]!.props.onClick();
   assert.deepEqual(calls, [["f1", "abc", "code"]]);
+});
+
+test("주기 읽기는 가려진 탭이면 건너뛴다", async () => {
+  let loads = 0;
+  let visible = false;
+  const poll = guardedPoll(
+    () => {
+      loads += 1;
+      return Promise.resolve();
+    },
+    () => visible,
+  );
+  assert.equal(await poll(), false);
+  assert.equal(loads, 0);
+  visible = true;
+  assert.equal(await poll(), true);
+  assert.equal(loads, 1);
+});
+
+test("주기 읽기는 앞선 읽기가 끝나기 전에는 겹치지 않고 실패해도 다음에 다시 읽는다", async () => {
+  let loads = 0;
+  let release: () => void = () => {};
+  let fail = false;
+  const poll = guardedPoll(
+    () => {
+      loads += 1;
+      if (fail) return Promise.reject(new Error("x"));
+      return new Promise<void>((r) => {
+        release = r;
+      });
+    },
+    () => true,
+  );
+  const first = poll();
+  assert.equal(await poll(), false);
+  assert.equal(loads, 1);
+  release();
+  assert.equal(await first, true);
+  fail = true;
+  await assert.rejects(poll());
+  fail = false;
+  const again = poll();
+  assert.equal(loads, 3);
+  release();
+  assert.equal(await again, true);
 });

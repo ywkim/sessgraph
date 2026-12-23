@@ -53,6 +53,30 @@ export function DecisionPanel(props: DecisionPanelProps) {
   );
 }
 
+/** 열어 둔 화면이 질문 파일을 다시 읽는 간격 */
+export const DECISION_POLL_MS = 45_000;
+
+/**
+ * 주기 읽기 한 번. 탭이 가려져 있거나 앞선 읽기가 끝나지 않았으면 건너뛴다.
+ * 건너뛴 경우 `false`, 읽었으면 `true`.
+ */
+export function guardedPoll(
+  load: () => Promise<void>,
+  visible: () => boolean,
+): () => Promise<boolean> {
+  let busy = false;
+  return async () => {
+    if (busy || !visible()) return false;
+    busy = true;
+    try {
+      await load();
+    } finally {
+      busy = false;
+    }
+    return true;
+  };
+}
+
 export function mountDecisionPanel(root: HTMLElement): void {
   let decisions: readonly DecisionViewData[] = [];
   let error: string | null = null;
@@ -105,4 +129,8 @@ export function mountDecisionPanel(root: HTMLElement): void {
     await load();
   }
   void load();
+  const isVisible = () => document.visibilityState === "visible";
+  const poll = guardedPoll(load, isVisible);
+  setInterval(() => void poll(), DECISION_POLL_MS);
+  document.addEventListener("visibilitychange", () => void poll());
 }
