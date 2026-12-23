@@ -1,4 +1,11 @@
-import { appendFileSync, chmodSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -31,6 +38,7 @@ export interface DecisionView extends DecisionQuestion {
 
 export const DECISIONS_FILE = "decisions.json";
 export const DECISION_ANSWERS_FILE = "decisions.jsonl";
+export const DECISION_HANDLED_FILE = "decisions-handled.jsonl";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -235,4 +243,82 @@ export function recordDecision(
     };
   }
   return { ok: true, at };
+}
+
+/**
+ * 답을 처리한 질문을 질문 파일에서 내리고, 내린 시각을 처리 기록에 한 줄 덧붙인다.
+ * 처리 기록에는 그 질문 내용(`rev`)에 대한 답과 답한 시각이 함께 남아 "답 → 처리" 지연을 잴 수 있다.
+ * 답이 없는 질문을 내려도 기록한다(`value`·`answeredAt`이 null).
+ * 기록을 먼저 덧붙이고 질문을 내린다. 기록에 실패하면 질문은 그대로 둔다.
+ */
+export function resolveDecision(
+  dir: string,
+  id: string,
+  now: Date = new Date(),
+):
+  | { ok: true; at: string; value: string | null; answeredAt: string | null }
+  | { ok: false; error: string } {
+  const q = readQuestions(dir);
+  if (!q.ok) return q;
+  const question = q.questions.find((x) => x.id === id);
+  if (question === undefined) {
+    return { ok: false, error: "떠 있는 결정이 아닙니다" };
+  }
+  const rev = revisionOf(question);
+  // 답 파일을 못 읽는 것(고장)과 답이 없는 것(정상)을 값으로 가를 수 없으므로,
+  // 파일이 없는 경우가 아닌 읽기 오류는 기록 없이 멈춘다
+  try {
+    readFileSync(path.join(dir, DECISION_ANSWERS_FILE));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      return {
+        ok: false,
+        error: `답 파일을 읽지 못했습니다: ${(err as Error).message}`,
+      };
+    }
+  }
+  const answer = readAnswers(dir).get(`${id}\n${rev}`) ?? null;
+  const at = now.toISOString();
+  const handled = path.join(dir, DECISION_HANDLED_FILE);
+  const file = path.join(dir, DECISIONS_FILE);
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    appendFileSync(
+      handled,
+      JSON.stringify({
+        at,
+        id,
+        rev,
+        value: answer?.value ?? null,
+        answeredAt: answer?.at ?? null,
+      }) + "\n",
+      { mode: 0o600 },
+    );
+    chmodSync(handled, 0o600);
+  } catch (err) {
+    return {
+      ok: false,
+      error: `처리 기록을 남기지 못했습니다: ${(err as Error).message}`,
+    };
+  }
+  try {
+    // 질문 파일은 사람이 손으로 쓰므로 읽은 그대로 두고 그 질문만 뺀다
+    const all = JSON.parse(readFileSync(file, "utf8")) as { id?: string }[];
+    const rest = all.filter((x) => x.id !== id);
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify(rest, null, 2) + "\n", { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+  } catch (err) {
+    return {
+      ok: false,
+      error: `처리 기록은 남았지만 질문을 내리지 못했습니다(다시 실행하면 처리 줄이 하나 더 붙습니다): ${(err as Error).message}`,
+    };
+  }
+  return {
+    ok: true,
+    at,
+    value: answer?.value ?? null,
+    answeredAt: answer?.at ?? null,
+  };
 }

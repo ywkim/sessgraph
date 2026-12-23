@@ -1,14 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
   DECISION_ANSWERS_FILE,
+  DECISION_HANDLED_FILE,
   DECISIONS_FILE,
   decisionViews,
   recordDecision,
+  resolveDecision,
   revisionOf,
 } from "./decisions.js";
 
@@ -140,4 +148,105 @@ test("설명·보기 설명이 비었거나 제목이 질문 id로 시작하면 
   // id를 낱말 일부로 품은 제목은 식별자로 보지 않는다
   const okTitle = { ...ok, id: "f", title: "fix 여부" };
   assert.equal(decisionViews(dirWith([okTitle])).ok, true);
+});
+
+test("처리하면 질문이 내려가고 답·답한 시각·처리 시각이 한 줄 남는다", () => {
+  const second = { ...Q[0]!, id: "f2", title: "두 번째 질문" };
+  const dir = dirWith([Q[0], second]);
+  assert.equal(recordDecision(dir, "f1", "code", revOf(dir)).ok, true);
+  const rec = readFileSync(path.join(dir, DECISION_ANSWERS_FILE), "utf8");
+  const answeredAt = (JSON.parse(rec.trim()) as { at: string }).at;
+
+  const r = resolveDecision(dir, "f1", new Date("2030-01-01T00:00:00.000Z"));
+  assert.deepEqual(r, {
+    ok: true,
+    at: "2030-01-01T00:00:00.000Z",
+    value: "code",
+    answeredAt,
+  });
+  const v = decisionViews(dir);
+  assert.ok(v.ok);
+  assert.deepEqual(
+    v.decisions.map((d) => d.id),
+    ["f2"],
+  );
+  const file = path.join(dir, DECISION_HANDLED_FILE);
+  const line = JSON.parse(readFileSync(file, "utf8").trim()) as unknown;
+  assert.deepEqual(line, {
+    at: "2030-01-01T00:00:00.000Z",
+    id: "f1",
+    rev: revisionOf(Q[0]!),
+    value: "code",
+    answeredAt,
+  });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(statSync(path.join(dir, DECISIONS_FILE)).mode & 0o777, 0o600);
+});
+
+test("같은 질문을 두 번 내리면 두 번째는 실패하고 처리 줄은 하나, 답 파일은 그대로다", () => {
+  const dir = dirWith(Q);
+  assert.equal(recordDecision(dir, "f1", "code", revOf(dir)).ok, true);
+  const answers = path.join(dir, DECISION_ANSWERS_FILE);
+  const before = readFileSync(answers, "utf8");
+  assert.equal(resolveDecision(dir, "f1").ok, true);
+  assert.equal(resolveDecision(dir, "f1").ok, false);
+  const handled = readFileSync(path.join(dir, DECISION_HANDLED_FILE), "utf8");
+  assert.equal(handled.trim().split("\n").length, 1);
+  // 처리 줄은 답 파일에 섞이지 않아 답으로 읽히지 않는다
+  assert.equal(readFileSync(answers, "utf8"), before);
+});
+
+test("질문 파일을 못 내리면 처리 줄은 남고 오류 문구가 그 사실을 말하며 질문은 그대로다", () => {
+  const dir = dirWith(Q);
+  // 임시 파일 자리를 디렉터리로 막아 질문 파일 쓰기를 실패시킨다
+  mkdirSync(path.join(dir, `${DECISIONS_FILE}.tmp`));
+  const r = resolveDecision(dir, "f1");
+  assert.ok(!r.ok && r.error.includes("처리 기록은 남았지만"));
+  const handled = readFileSync(path.join(dir, DECISION_HANDLED_FILE), "utf8");
+  assert.equal(handled.trim().split("\n").length, 1);
+  assert.equal(decisionViews(dir).ok, true);
+  const v = decisionViews(dir);
+  assert.ok(v.ok && v.decisions.length === 1);
+});
+
+test("답 파일이 있는데 읽지 못하면 아무것도 기록하지 않고 멈춘다", () => {
+  const dir = dirWith(Q);
+  // 파일 자리를 디렉터리로 만들어 ENOENT가 아닌 읽기 오류를 낸다
+  mkdirSync(path.join(dir, DECISION_ANSWERS_FILE));
+  const r = resolveDecision(dir, "f1");
+  assert.ok(!r.ok && r.error.includes("답 파일을 읽지 못했습니다"));
+  assert.throws(() => readFileSync(path.join(dir, DECISION_HANDLED_FILE)));
+  const v = decisionViews(dir);
+  assert.ok(v.ok && v.decisions.length === 1);
+});
+
+test("질문 파일 형식이 틀리면 처리하지 않고, 옛 rev의 답만 있으면 답 없음으로 기록한다", () => {
+  const bad = dirWith({ not: "array" });
+  assert.equal(resolveDecision(bad, "f1").ok, false);
+  assert.throws(() => readFileSync(path.join(bad, DECISION_HANDLED_FILE)));
+
+  const dir = dirWith(Q);
+  assert.equal(recordDecision(dir, "f1", "code", revOf(dir)).ok, true);
+  // 같은 id로 내용을 바꿔 올리면 옛 답은 새 질문의 답이 아니다
+  writeFileSync(
+    path.join(dir, DECISIONS_FILE),
+    JSON.stringify([{ ...Q[0], body: "바뀐 설명" }]),
+  );
+  const r = resolveDecision(dir, "f1");
+  assert.ok(r.ok && r.value === null && r.answeredAt === null);
+});
+
+test("답이 없는 질문을 내리면 value·answeredAt이 null이고, 없는 질문은 기록하지 않는다", () => {
+  const dir = dirWith(Q);
+  const none = resolveDecision(dir, "p9");
+  assert.ok(!none.ok);
+  assert.throws(() => readFileSync(path.join(dir, DECISION_HANDLED_FILE)));
+  const r = resolveDecision(dir, "f1");
+  assert.ok(r.ok && r.value === null && r.answeredAt === null);
+  assert.equal(
+    readFileSync(path.join(dir, DECISION_HANDLED_FILE), "utf8")
+      .trim()
+      .split("\n").length,
+    1,
+  );
 });

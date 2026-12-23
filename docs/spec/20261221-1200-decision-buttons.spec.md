@@ -15,7 +15,7 @@ related:
 
 ## 데이터 모델
 
-둘 다 `serve`의 캐시 디렉터리에 있다. `--cache-dir`로 정하고, 안 주면 `$XDG_CACHE_HOME/sessgraph`(없으면 `~/.cache/sessgraph`)다. 검색 기록(`search-log.jsonl`)과 같은 곳이다.
+둘 다 `serve`의 캐시 디렉터리에 있다. 처리한 질문의 기록 `decisions-handled.jsonl`도 같은 곳에 쌓인다(아래 "읽는 법"). `--cache-dir`로 정하고, 안 주면 `$XDG_CACHE_HOME/sessgraph`(없으면 `~/.cache/sessgraph`)다. 검색 기록(`search-log.jsonl`)과 같은 곳이다.
 
 - `decisions.json`: 지금 띄울 질문의 배열. 손으로 쓴다. 서버는 요청마다 다시 읽으므로 재시작이 필요 없다
   - 질문: `id`(영문·숫자·`_`·`-` 1–64자), `title`, `body`(필수, 비면 거부), `options`(1개 이상)
@@ -58,7 +58,9 @@ related:
 
 ## 읽는 법
 
-질문을 올리는 쪽은 `GET /api/decisions`로 그 질문의 `answer`를 읽는다(`rev`가 맞는 답만 나온다). 파일을 직접 읽으면 `decisions.jsonl`에서 `id`와 `rev`가 모두 같은 마지막 줄이 이 질문의 답이다. `rev`를 직접 계산할 필요가 없도록 API를 권한다. 처리한 질문은 `decisions.json`에서 지운다.
+질문을 올리는 쪽은 `GET /api/decisions`로 그 질문의 `answer`를 읽는다(`rev`가 맞는 답만 나온다). 파일을 직접 읽으면 `decisions.jsonl`에서 `id`와 `rev`가 모두 같은 마지막 줄이 이 질문의 답이다. `rev`를 직접 계산할 필요가 없도록 API를 권한다.
+
+처리한 질문은 `sessgraph decision-resolve <id> [--cache-dir <dir>]`로 내린다. 질문 파일에서 그 질문만 빼고(파일 권한은 `0600`으로 둔다), 처리 기록 `decisions-handled.jsonl`에 한 줄 `{"at","id","rev","value","answeredAt"}`을 덧붙인다. `at`은 내린 시각이고 `value`·`answeredAt`은 그 `rev`에 대한 가장 나중 답이다(답이 없으면 둘 다 `null`). `answeredAt`과 `at`의 차이가 "답 → 처리" 지연이다. `at`과 `answeredAt`은 답 줄의 `at`과 같은 UTC ISO 8601(`Z`)이다. 처리 줄을 먼저 덧붙이고 질문을 내린다. 줄을 못 붙이면 질문은 그대로 남는다. 질문을 못 내리면 처리 줄은 남은 채 오류로 끝나고, 다시 실행하면 같은 `(id, rev)`에 줄이 하나 더 붙는다. 같은 `(id, rev)`에 줄이 둘 이상이면 집계는 가장 먼저 붙은 줄을 쓴다. 같은 내용의 질문을 다시 올려 내리면 `answeredAt`이 옛 답의 시각이라 지연이 길게 나오므로, 다시 물을 때는 제목이나 설명을 바꿔 올린다. 답 파일이 있는데 읽지 못하면(파일이 없는 경우는 정상) 아무것도 바꾸지 않고 종료 코드 2다. 답이 없는 것과 답을 못 읽은 것을 처리 줄의 `null`로는 가를 수 없기 때문이다. 없는 질문은 기록하지 않고 종료 코드 2다. 질문 파일을 읽고 고쳐 쓰는 사이에 다른 쪽이 질문을 더하면 그 질문이 사라질 수 있다(잠금이 없다). 질문을 올리는 동안에는 이 명령을 돌리지 않는다. 세션 파일을 쓰지 않으므로 `--commit`·`--dry-run`·`--json`은 없고 인자만 주면 바로 쓴다. 손으로 `decisions.json`에서 지워도 되지만 그러면 처리 기록이 남지 않고, 이 명령을 쓰는 것은 기계가 강제하지 않는다. 처리 기록은 `decisions.jsonl`과 따로 둔다. `id`와 `rev`가 같은 마지막 줄을 답으로 읽는 규칙이 처리 줄을 답으로 읽지 않게 하려는 것이다.
 
 같은 `id`로 내용(제목·설명·보기)까지 똑같은 질문을 다시 올리면 `rev`가 같아서 같은 질문으로 본다. 옛 답이 눌린 채 다시 보이고, 언제 누른 답인지는 `answer.at`으로 가린다. 다시 묻는 것이면 제목이나 설명을 바꿔 올린다.
 
