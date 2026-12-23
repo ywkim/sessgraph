@@ -32,4 +32,5 @@ test("registry: isRegisteredCommand는 verify/revert/serve를 참으로 판정�
   assert.equal(isRegisteredCommand("verify"), true);
   assert.equal(isRegisteredCommand("revert"), true);
   assert.equal(isRegisteredCommand("serve"), true);
+  assert.equal(isRegisteredCommand("decision-resolve"), true);
 });

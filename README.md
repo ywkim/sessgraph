@@ -41,6 +41,7 @@ sessgraph serve <file>       # 읽기 전용 웹 뷰어 (127.0.0.1:7377)
 sessgraph reattach <file> --uuid X --parent Y --reason "..."
 sessgraph verify <file>      # leaf → root 역추적 길이
 sessgraph revert <file>      # 백업 복원
+sessgraph decision-resolve <id>  # 답을 처리한 결정 질문을 내리고 처리 시각을 기록
 sessgraph schema             # 명령·플래그·오류 코드를 기계 판독 형태로 출력
 ```
 

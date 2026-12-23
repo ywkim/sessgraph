@@ -58,7 +58,9 @@ related:
 
 ## 읽는 법
 
-질문을 올리는 쪽은 `GET /api/decisions`로 그 질문의 `answer`를 읽는다(`rev`가 맞는 답만 나온다). 파일을 직접 읽으면 `decisions.jsonl`에서 `id`와 `rev`가 모두 같은 마지막 줄이 이 질문의 답이다. `rev`를 직접 계산할 필요가 없도록 API를 권한다. 처리한 질문은 `decisions.json`에서 지운다.
+질문을 올리는 쪽은 `GET /api/decisions`로 그 질문의 `answer`를 읽는다(`rev`가 맞는 답만 나온다). 파일을 직접 읽으면 `decisions.jsonl`에서 `id`와 `rev`가 모두 같은 마지막 줄이 이 질문의 답이다. `rev`를 직접 계산할 필요가 없도록 API를 권한다.
+
+처리한 질문은 `sessgraph decision-resolve <id> [--cache-dir <dir>]`로 내린다. 질문 파일에서 그 질문만 빼고(파일 권한 `0600` 유지), 처리 기록 `decisions-handled.jsonl`에 한 줄 `{"at","id","rev","value","answeredAt"}`을 덧붙인다. `at`은 내린 시각이고 `value`·`answeredAt`은 그 `rev`에 대한 가장 나중 답이다(답이 없으면 둘 다 `null`). `answeredAt`과 `at`의 차이가 "답 → 처리" 지연이다. 처리 기록은 먼저 덧붙이고 질문을 내리므로 기록에 실패하면 질문은 그대로 남는다. 없는 질문은 기록하지 않고 종료 코드 2다. 손으로 `decisions.json`에서 지워도 되지만 그러면 처리 기록이 남지 않고, 이 명령을 쓰는 것은 기계가 강제하지 않는다. 처리 기록은 `decisions.jsonl`과 따로 둔다. `id`와 `rev`가 같은 마지막 줄을 답으로 읽는 규칙이 처리 줄을 답으로 읽지 않게 하려는 것이다.
 
 같은 `id`로 내용(제목·설명·보기)까지 똑같은 질문을 다시 올리면 `rev`가 같아서 같은 질문으로 본다. 옛 답이 눌린 채 다시 보이고, 언제 누른 답인지는 `answer.at`으로 가린다. 다시 묻는 것이면 제목이나 설명을 바꿔 올린다.
 

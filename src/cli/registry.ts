@@ -195,6 +195,30 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     example: "sessgraph serve session.jsonl --port 7377",
   },
   {
+    name: "decision-resolve",
+    summary:
+      "답을 처리한 결정 질문을 화면에서 내리고 처리 시각을 처리 기록에 남긴다 (세션 파일은 건드리지 않는다)",
+    writes: false,
+    positionals: [
+      {
+        name: "id",
+        required: true,
+        description: "처리한 결정 질문의 id",
+      },
+    ],
+    options: [
+      {
+        name: "cache-dir",
+        type: "string",
+        required: false,
+        default: null,
+        description:
+          "결정 질문 파일이 있는 디렉터리. 없으면 $XDG_CACHE_HOME/sessgraph, XDG_CACHE_HOME이 없으면 ~/.cache/sessgraph",
+      },
+    ],
+    example: "sessgraph decision-resolve tg-handled",
+  },
+  {
     name: "schema",
     summary: "이 CLI의 명령·오류 코드·종료 코드 목록을 봉투 JSON으로 출력",
     writes: false,

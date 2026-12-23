@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runDecisionResolve } from "./decision-resolve.js";
 import { errorEnvelope, printEnvelope } from "./envelope.js";
 import { runInspect } from "./inspect.js";
 import { runReattach } from "./reattach.js";
@@ -33,6 +34,10 @@ switch (command) {
     process.exit(exitCode);
     break;
   }
+  case "decision-resolve": {
+    process.exit(runDecisionResolve(rest));
+    break;
+  }
   case "schema": {
     process.exit(runSchema());
     break;
@@ -63,7 +68,7 @@ function failUnknownCommand(
   } else {
     console.error(`알 수 없는 명령: ${command ?? "(없음)"}`);
     console.error(
-      "사용 가능한 명령: inspect, reattach, verify, revert, serve, schema",
+      "사용 가능한 명령: inspect, reattach, verify, revert, serve, decision-resolve, schema",
     );
   }
   return 2;

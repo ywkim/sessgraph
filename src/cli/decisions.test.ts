@@ -6,9 +6,11 @@ import path from "node:path";
 
 import {
   DECISION_ANSWERS_FILE,
+  DECISION_HANDLED_FILE,
   DECISIONS_FILE,
   decisionViews,
   recordDecision,
+  resolveDecision,
   revisionOf,
 } from "./decisions.js";
 
@@ -140,4 +142,52 @@ test("설명·보기 설명이 비었거나 제목이 질문 id로 시작하면 
   // id를 낱말 일부로 품은 제목은 식별자로 보지 않는다
   const okTitle = { ...ok, id: "f", title: "fix 여부" };
   assert.equal(decisionViews(dirWith([okTitle])).ok, true);
+});
+
+test("처리하면 질문이 내려가고 답·답한 시각·처리 시각이 한 줄 남는다", () => {
+  const second = { ...Q[0]!, id: "f2", title: "두 번째 질문" };
+  const dir = dirWith([Q[0], second]);
+  assert.equal(recordDecision(dir, "f1", "code", revOf(dir)).ok, true);
+  const rec = readFileSync(path.join(dir, DECISION_ANSWERS_FILE), "utf8");
+  const answeredAt = (JSON.parse(rec.trim()) as { at: string }).at;
+
+  const r = resolveDecision(dir, "f1", new Date("2030-01-01T00:00:00.000Z"));
+  assert.deepEqual(r, {
+    ok: true,
+    at: "2030-01-01T00:00:00.000Z",
+    value: "code",
+    answeredAt,
+  });
+  const v = decisionViews(dir);
+  assert.ok(v.ok);
+  assert.deepEqual(
+    v.decisions.map((d) => d.id),
+    ["f2"],
+  );
+  const file = path.join(dir, DECISION_HANDLED_FILE);
+  const line = JSON.parse(readFileSync(file, "utf8").trim()) as unknown;
+  assert.deepEqual(line, {
+    at: "2030-01-01T00:00:00.000Z",
+    id: "f1",
+    rev: revisionOf(Q[0]!),
+    value: "code",
+    answeredAt,
+  });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(statSync(path.join(dir, DECISIONS_FILE)).mode & 0o777, 0o600);
+});
+
+test("답이 없는 질문을 내리면 value·answeredAt이 null이고, 없는 질문은 기록하지 않는다", () => {
+  const dir = dirWith(Q);
+  const none = resolveDecision(dir, "p9");
+  assert.ok(!none.ok);
+  assert.throws(() => readFileSync(path.join(dir, DECISION_HANDLED_FILE)));
+  const r = resolveDecision(dir, "f1");
+  assert.ok(r.ok && r.value === null && r.answeredAt === null);
+  assert.equal(
+    readFileSync(path.join(dir, DECISION_HANDLED_FILE), "utf8")
+      .trim()
+      .split("\n").length,
+    1,
+  );
 });
