@@ -21,6 +21,11 @@ jobs:
 
       - run: npm ci
 
+      - name: 화면 확인 줄 검사
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-pr-screen.js
+
       - name: 문서 거버넌스 검사
         run: npm run lint:docs
 
