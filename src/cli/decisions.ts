@@ -265,6 +265,18 @@ export function resolveDecision(
     return { ok: false, error: "떠 있는 결정이 아닙니다" };
   }
   const rev = revisionOf(question);
+  // 답 파일을 못 읽는 것(고장)과 답이 없는 것(정상)을 값으로 가를 수 없으므로,
+  // 파일이 없는 경우가 아닌 읽기 오류는 기록 없이 멈춘다
+  try {
+    readFileSync(path.join(dir, DECISION_ANSWERS_FILE));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      return {
+        ok: false,
+        error: `답 파일을 읽지 못했습니다: ${(err as Error).message}`,
+      };
+    }
+  }
   const answer = readAnswers(dir).get(`${id}\n${rev}`) ?? null;
   const at = now.toISOString();
   const handled = path.join(dir, DECISION_HANDLED_FILE);
@@ -283,6 +295,13 @@ export function resolveDecision(
       { mode: 0o600 },
     );
     chmodSync(handled, 0o600);
+  } catch (err) {
+    return {
+      ok: false,
+      error: `처리 기록을 남기지 못했습니다: ${(err as Error).message}`,
+    };
+  }
+  try {
     // 질문 파일은 사람이 손으로 쓰므로 읽은 그대로 두고 그 질문만 뺀다
     const all = JSON.parse(readFileSync(file, "utf8")) as { id?: string }[];
     const rest = all.filter((x) => x.id !== id);
@@ -293,7 +312,7 @@ export function resolveDecision(
   } catch (err) {
     return {
       ok: false,
-      error: `처리 기록을 남기지 못했습니다: ${(err as Error).message}`,
+      error: `처리 기록은 남았지만 질문을 내리지 못했습니다(다시 실행하면 처리 줄이 하나 더 붙습니다): ${(err as Error).message}`,
     };
   }
   return {

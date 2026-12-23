@@ -41,10 +41,12 @@ test("decision-resolve: 처리한 질문을 내리고 지연을 보고한다", (
   const r = run(["f1", "--cache-dir", dir]);
   assert.equal(r.code, 0);
   assert.match(r.out[0]!, /처리 기록: f1 답 code .*지연 \d+초/);
-  assert.equal(
-    readFileSync(path.join(dir, DECISION_HANDLED_FILE), "utf8") !== "",
-    true,
-  );
+  const handled = JSON.parse(
+    readFileSync(path.join(dir, DECISION_HANDLED_FILE), "utf8").trim(),
+  ) as { id: string; value: string; at: string };
+  assert.equal(handled.id, "f1");
+  assert.equal(handled.value, "code");
+  assert.equal(handled.at, "2030-01-01T00:00:10.000Z");
   assert.deepEqual(decisionViews(dir), { ok: true, decisions: [] });
 });
 
