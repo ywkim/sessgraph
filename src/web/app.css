@@ -826,6 +826,17 @@ button.copy {
   border-color: var(--fg);
   font-weight: 600;
 }
+.decision-more {
+  align-self: flex-start;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
 .decision-error {
   color: var(--cut);
 }

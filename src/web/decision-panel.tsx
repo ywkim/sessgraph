@@ -23,14 +23,24 @@ export interface DecisionPanelProps {
   readonly decisions: readonly DecisionViewData[];
   readonly error: string | null;
   readonly onChoose: (id: string, rev: string, value: string) => void;
+  /** 처음 띄우는 질문 수. 안 주면 전부 띄운다 */
+  readonly limit?: number | undefined;
+  /** 접힌 질문을 펼친다. 안 주면 접힌 줄을 그리지 않는다 */
+  readonly onShowAll?: () => void;
 }
+
+/** 처음 띄우는 질문 수 */
+export const DECISION_VISIBLE_LIMIT = 2;
 
 export function DecisionPanel(props: DecisionPanelProps) {
   if (props.decisions.length === 0 && props.error === null) return null;
+  const limit = props.limit ?? props.decisions.length;
+  const shown = props.decisions.slice(0, limit);
+  const hidden = props.decisions.length - shown.length;
   return (
     <section class="decision-panel" aria-label="결정">
       {props.error !== null && <p class="decision-error">{props.error}</p>}
-      {props.decisions.map((d) => (
+      {shown.map((d) => (
         <div class="decision" key={d.id}>
           <h2>{d.title}</h2>
           {d.body !== undefined && <p class="muted">{d.body}</p>}
@@ -49,6 +59,11 @@ export function DecisionPanel(props: DecisionPanelProps) {
           </div>
         </div>
       ))}
+      {hidden > 0 && props.onShowAll !== undefined && (
+        <button type="button" class="decision-more" onClick={props.onShowAll}>
+          나머지 {hidden}개 더 보기
+        </button>
+      )}
     </section>
   );
 }
@@ -80,11 +95,17 @@ export function guardedPoll(
 export function mountDecisionPanel(root: HTMLElement): void {
   let decisions: readonly DecisionViewData[] = [];
   let error: string | null = null;
+  let showAll = false;
   const draw = () =>
     render(
       <DecisionPanel
         decisions={decisions}
         error={error}
+        limit={showAll ? undefined : DECISION_VISIBLE_LIMIT}
+        onShowAll={() => {
+          showAll = true;
+          draw();
+        }}
         onChoose={(id, rev, value) => void choose(id, rev, value)}
       />,
       root,

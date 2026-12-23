@@ -93,3 +93,58 @@ test("주기 읽기는 앞선 읽기가 끝나기 전에는 겹치지 않고 실
   release();
   assert.equal(await again, true);
 });
+
+function classOf(v: VNode): unknown {
+  return (v.props as { class?: unknown }).class;
+}
+
+function q(id: string) {
+  return {
+    id,
+    rev: "r",
+    title: id,
+    options: [{ value: "a", label: "가" }],
+    answer: null,
+  };
+}
+
+test("limit보다 많으면 앞의 질문만 그리고 접힌 개수를 버튼으로 보인다", () => {
+  let shownAll = 0;
+  const tree = DecisionPanel({
+    decisions: [q("a"), q("b"), q("c"), q("d")],
+    error: null,
+    onChoose: () => {},
+    limit: 2,
+    onShowAll: () => (shownAll += 1),
+  });
+  const titles = findAll(tree, (v) => v.type === "h2");
+  assert.equal(titles.length, 2);
+  const more = findAll(
+    tree,
+    (v) => v.type === "button" && classOf(v) === "decision-more",
+  ) as VNode<{ onClick: () => void; children: unknown }>[];
+  assert.equal(more.length, 1);
+  assert.equal(
+    (more[0]!.props.children as unknown[]).join(""),
+    "나머지 2개 더 보기",
+  );
+  more[0]!.props.onClick();
+  assert.equal(shownAll, 1);
+});
+
+test("limit 이하이거나 limit이 없으면 접힌 줄이 없다", () => {
+  for (const limit of [2, undefined]) {
+    const tree = DecisionPanel({
+      decisions: [q("a"), q("b")],
+      error: null,
+      onChoose: () => {},
+      limit,
+      onShowAll: () => {},
+    });
+    assert.equal(findAll(tree, (v) => v.type === "h2").length, 2);
+    assert.equal(
+      findAll(tree, (v) => classOf(v) === "decision-more").length,
+      0,
+    );
+  }
+});
