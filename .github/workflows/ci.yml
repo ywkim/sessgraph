@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # 본문을 고쳐도 화면 확인 줄 검사가 다시 돌도록 edited를 둔다
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
