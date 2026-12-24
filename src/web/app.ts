@@ -41,9 +41,10 @@ import { renderFormatted } from "./formatted-text.js";
 import {
   describeExcluded,
   describeFilters,
-  excludedTiers,
+  describeAllFilters,
   excludedTierNames,
   filterQuery,
+  TIER_ORDER,
   type FilterInput,
 } from "./search-filters.js";
 import { mountDecisionPanel } from "./decision-panel.js";
@@ -867,7 +868,6 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
   }
   const conditions = filterQuery(input);
   searchResultsEl.innerHTML = `<p class="muted">찾는 중…</p>`;
-  keptResults.searching();
   let multiResult: SearchResponse | null = null;
   let excludedMatchCount = 0;
   try {
@@ -900,7 +900,7 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
       renderMultiSessionResults(result, conditions);
       multiResult = result;
       if (result.sessions.length === 0) {
-        void showRelaxed(query, conditions, current);
+        void showRelaxed(query, conditions, input, current);
       }
       // 빠진 종류의 건수는 흔한 낱말이면 본 검색보다 오래 걸려 따로 받는다
       if (describeExcluded(input, 1) !== "") {
@@ -920,23 +920,21 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
         }),
       );
     }
-    let keptNote: HTMLElement | null = null;
     if (multiResult !== null) {
-      keptNote = Object.assign(document.createElement("p"), {
+      const keptNote = Object.assign(document.createElement("p"), {
         className: "muted search-kept",
         hidden: true,
-        textContent: `‘${query}’ 검색 결과를 그대로 두었습니다 — ${formatTime(new Date().toISOString())}에 찾음`,
+        textContent: `‘${query}’ 검색 결과를 그대로 두었습니다 — ${formatTime(new Date().toISOString())}에 찾음 (${describeAllFilters(input)})`,
       });
       searchResultsEl.prepend(keptNote);
+      keptResults.settled(keptNote);
     }
-    keptResults.settled(keptNote);
     // 결과 위에 붙는 안내가 모두 붙은 뒤에 첫 화면의 깊이를 잰다
     if (multiResult !== null && multiResult.sessions.length > 0) {
       searchLeaveLog.shown(multiResult.searchId, performance.now());
     }
   } catch (err) {
     if (!current()) return;
-    keptResults.settled();
     searchResultsEl.innerHTML = "";
     searchResultsEl.append(
       errorLine(`검색하지 못했습니다: ${(err as Error).message}`),
@@ -961,22 +959,19 @@ async function showExcluded(
     textContent: `${excludedTierNames(input)} 건수를 세는 중…`,
   });
   searchResultsEl.prepend(pending);
-  keptResults.counting(
-    pending,
-    `${excludedTierNames(input)} 건수는 확인하지 않았습니다`,
-  );
+  keptResults.counting(() => {
+    pending.textContent = `${excludedTierNames(input)} 건수는 확인하지 않았습니다`;
+  });
   try {
     const r = await getJson<ExcludedResponse>(
       `/api/search/excluded?q=${encodeURIComponent(query)}${conditions}`,
     );
     if (!current()) return;
-    keptResults.counted();
     const text = describeExcluded(input, r.excludedMatchCount);
     if (text === "") pending.remove();
     else pending.replaceWith(excludedNote(text, input, query));
   } catch {
     if (!current()) return;
-    keptResults.counted();
     pending.textContent = `${excludedTierNames(input)} 건수를 세지 못했습니다`;
   }
 }
@@ -996,8 +991,8 @@ function excludedNote(
     textContent: "함께 보기",
   });
   button.addEventListener("click", () => {
-    // 남겨 둔 결과에서 누를 수 있어, 입력칸이 아니라 이 결과의 검색어로 다시 찾는다
-    searchForm.enableTiers(excludedTiers(input), query);
+    // 남겨 둔 결과에서 누를 수 있어, 입력칸이 아니라 이 결과의 검색어·기간으로 다시 찾는다
+    searchForm.searchFor(query, { ...input, tiers: new Set(TIER_ORDER) });
   });
   note.append(button);
   return note;
@@ -1258,6 +1253,7 @@ function renderMatches(
 async function showRelaxed(
   query: string,
   conditions: string,
+  input: FilterInput,
   current: () => boolean,
 ): Promise<void> {
   try {
@@ -1265,14 +1261,17 @@ async function showRelaxed(
       `/api/search/relaxed?q=${encodeURIComponent(query)}${conditions}`,
     );
     if (!current() || r.relaxed.length === 0) return;
-    searchResultsEl.append(relaxedNote(r.relaxed));
+    searchResultsEl.append(relaxedNote(r.relaxed, input));
   } catch {
     // 덧붙이는 안내라 실패해도 "찾지 못했습니다"는 그대로 둔다
   }
 }
 
 /** 0건일 때 낱말 하나를 빼면 걸리는 세션 수와, 그 검색을 다시 하는 버튼. */
-function relaxedNote(relaxed: RelaxedResponse["relaxed"]): HTMLElement {
+function relaxedNote(
+  relaxed: RelaxedResponse["relaxed"],
+  input: FilterInput,
+): HTMLElement {
   const note = Object.assign(document.createElement("p"), {
     className: "muted search-relaxed",
   });
@@ -1284,7 +1283,7 @@ function relaxedNote(relaxed: RelaxedResponse["relaxed"]): HTMLElement {
       textContent: `‘${r.term}’ 빼고 찾기 (세션 ${r.sessionCount}개)`,
     });
     button.addEventListener("click", () => {
-      searchForm.searchFor(r.query);
+      searchForm.searchFor(r.query, input);
     });
     note.append(button);
   }

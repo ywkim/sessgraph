@@ -10,10 +10,6 @@ export interface ResultsBox<N> {
   replaceChildren(...nodes: N[]): void;
 }
 
-interface CountingLine {
-  textContent: string | null;
-}
-
 export function createKeptResults<N>(
   box: ResultsBox<N>,
   leaveLog: Pick<SearchLeaveLog, "ended">,
@@ -25,13 +21,13 @@ export function createKeptResults<N>(
   let searching = false;
   /** 전 세션 결과를 세션에서 돌아온 뒤에만 보이는 안내 줄 */
   let note: { hidden: boolean } | null = null;
-  let counting: { line: CountingLine; gaveUp: string } | null = null;
+  let stopCounting: (() => void) | null = null;
 
   /** 진행 중인 응답을 버린다. "세는 중" 줄은 남기면 "더 없음"과 갈리지 않아 바꿔 적는다 */
   const discard = (): void => {
     seq++;
-    if (counting) counting.line.textContent = counting.gaveUp;
-    counting = null;
+    stopCounting?.();
+    stopCounting = null;
   };
 
   return {
@@ -40,20 +36,14 @@ export function createKeptResults<N>(
       // 결과를 지우기 전에 보낸다(바뀌기 직전 결과의 깊이를 한 번 더 잰다)
       leaveLog.ended("requery");
       const mine = ++seq;
-      if (onList) [searching, note, counting] = [false, null, null];
+      [searching, stopCounting] = [onList, null];
       return () => mine === seq;
     },
-    searching(): void {
-      searching = onList;
+    settled(shownNote: { hidden: boolean }): void {
+      [searching, note] = [false, shownNote];
     },
-    settled(shownNote: { hidden: boolean } | null = null): void {
-      if (onList) [searching, note] = [false, shownNote];
-    },
-    counting(line: CountingLine, gaveUp: string): void {
-      counting = { line, gaveUp };
-    },
-    counted(): void {
-      counting = null;
+    counting(onStop: () => void): void {
+      stopCounting = onStop;
     },
     openSession(): void {
       // 떼기 전에 보낸다. 화면에서 빠진 노드는 깊이를 잴 수 없다
