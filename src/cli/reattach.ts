@@ -241,7 +241,12 @@ export async function applyReattach(
   copyFileSync(filePath, backupPath, fsConstants.COPYFILE_EXCL);
 
   const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  await writeReplacedFile(filePath, tempPath, target, newLine, fileMode);
+  await writeWithParents(
+    filePath,
+    tempPath,
+    [{ node: target, parent: plan.newParent }],
+    fileMode,
+  );
   // 만들 때 준 모드는 umask가 가린 비트가 있을 수 있어 rename 전에 원본 모드로 맞춘다.
   // 세션 파일은 자격증명이 섞인 텍스트라 소유자 전용 권한을 이어 가야 한다(ADR-0008).
   chmodSync(tempPath, fileMode);
@@ -294,13 +299,16 @@ function readLineAt(
   }
 }
 
-const PARENT_UUID_PATTERN = /"parentUuid"\s*:\s*(null|"[^"]*")/;
+const PARENT_UUID_PATTERN = /("parentUuid"\s*:\s*)(?:null|"[^"]*")/;
 
-function replaceParentUuid(line: string, newParent: string): string {
+function replaceParentUuid(line: string, newParent: string | null): string {
   if (!PARENT_UUID_PATTERN.test(line)) {
     throw new Error("대상 줄에서 parentUuid 필드를 찾지 못했습니다");
   }
-  return line.replace(PARENT_UUID_PATTERN, `"parentUuid":"${newParent}"`);
+  return line.replace(
+    PARENT_UUID_PATTERN,
+    (_, key: string) => key + JSON.stringify(newParent),
+  );
 }
 
 function keysDroppedWarnings(
@@ -327,28 +335,34 @@ function keysDroppedWarnings(
   ];
 }
 
-async function writeReplacedFile(
+/** 고른 줄의 `parentUuid`만 바꿔 새 파일에 쓴다. 나머지 바이트는 그대로 흘려보낸다. */
+export async function writeWithParents(
   sourcePath: string,
   destPath: string,
-  target: NodeIndex,
-  newLine: string,
+  edits: readonly { node: NodeIndex; parent: string | null }[],
   mode: number,
 ): Promise<void> {
-  const writeStream = createWriteStream(destPath, { mode });
-  const before = target.byteOffset;
-  const after = target.byteOffset + target.byteLength + 1; // +1: 원본 줄바꿈 건너뛰기
-
-  if (before > 0) {
-    await pipeline(
-      createReadStream(sourcePath, { start: 0, end: before - 1 }),
-      writeStream,
-      { end: false },
-    );
+  async function* chunks() {
+    let pos = 0;
+    for (const { node, parent } of edits.toSorted(
+      (a, b) => a.node.byteOffset - b.node.byteOffset,
+    )) {
+      const { byteOffset, byteLength } = node;
+      if (byteOffset > pos) {
+        yield* createReadStream(sourcePath, {
+          start: pos,
+          end: byteOffset - 1,
+        });
+      }
+      yield replaceParentUuid(
+        readLineAt(sourcePath, byteOffset, byteLength),
+        parent,
+      );
+      pos = byteOffset + byteLength;
+    }
+    yield* createReadStream(sourcePath, { start: pos });
   }
-  await new Promise<void>((resolve, reject) => {
-    writeStream.write(`${newLine}\n`, (err) => (err ? reject(err) : resolve()));
-  });
-  await pipeline(createReadStream(sourcePath, { start: after }), writeStream);
+  await pipeline(chunks, createWriteStream(destPath, { mode }));
 }
 
 /**

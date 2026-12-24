@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -356,3 +357,41 @@ test("runReattach: --json이면 파일 없음은 FILE_NOT_FOUND", async () => {
   const envelope = JSON.parse(cap.writes[0]!) as CommandEnvelope<never>;
   assert.equal(envelope.error?.code, "FILE_NOT_FOUND");
 });
+
+for (const end of ["", "\n"]) {
+  test(`runReattach: 마지막 줄을 수술해도 parentUuid 값 말고는 바이트가 같다(끝 줄바꿈 ${end ? "있음" : "없음"})`, async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "sessgraph-reattach-"));
+    const filePath = path.join(dir, "session.jsonl");
+    const parent = "00000000-0000-4000-8000-000000000001";
+    const target = "00000000-0000-4000-8000-000000000002";
+    const content = (value: string) =>
+      `{"type":"user","uuid":"${parent}","parentUuid":null}\n` +
+      `{"type": "system", "subtype": "compact_boundary", "uuid": "${target}", "parentUuid" : ${value} , "x": 1}${end}`;
+    writeFileSync(filePath, content("null"));
+
+    const cap = captureConsole();
+    let exitCode: number;
+    try {
+      exitCode = await runReattach(
+        [
+          filePath,
+          "--uuid",
+          target,
+          "--parent",
+          parent,
+          "--reason",
+          "테스트",
+          "--commit",
+        ],
+        cap.write,
+      );
+    } finally {
+      cap.restore();
+    }
+
+    assert.equal(exitCode, 0, cap.errors.join("\n"));
+    assert.equal(readFileSync(filePath, "utf8"), content(`"${parent}"`));
+
+    rmSync(dir, { recursive: true, force: true });
+  });
+}
