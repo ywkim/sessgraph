@@ -40,7 +40,7 @@ export type SearchLogEvent = (
       /** 워커가 질의 앞에서 바뀐 파일을 가려 동기화하는 데 쓴 시간(`workerMs`에 든다. 파일 지문 확인도 들어 있어 0개를 동기화해도 0이 아니다)과 동기화한 파일 수 */
       readonly syncMs?: number;
       readonly syncedFiles?: number;
-      /** 이 검색이 워커를 기다리는 동안 워커가 하던 일의 종류별 ms(`all`·`one`·`relaxed`·`excluded`·`idle`·`background`). 기다리지 않았으면 빈 객체다. `durationMs − workerMs`에서 이 합을 뺀 나머지가 워커 밖에서 쓴 시간이다 */
+      /** 이 검색이 워커를 기다리는 동안 워커가 하던 일의 종류별 ms(`all`·`one`·`relaxed`·`excluded`·`idle`·`background`). 기다리지 않았으면 빈 객체다. `durationMs − workerMs`에서 이 합을 뺀 나머지는 장부 밖(메인 스레드의 전달·귀속, 기동 직후에는 워커가 뜨는 시간)에서 쓴 시간이다 */
       readonly queuedBehind?: Readonly<Record<string, number>> | undefined;
       /** 전 세션 검색에만 있다. 이어지는 open·answer·notfound가 이 값으로 검색에 이어진다 */
       readonly searchId?: string;
