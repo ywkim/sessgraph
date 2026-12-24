@@ -114,7 +114,8 @@ export const COMMANDS: readonly CommandDescriptor[] = [
   },
   {
     name: "revert",
-    summary: "reattach가 남긴 백업/수술 로그를 이용해 재연결을 되돌린다",
+    summary:
+      "수술 로그의 이전 값으로 재연결을 되돌린다. 뒤에 쌓인 기록은 그대로 둔다",
     writes: true,
     positionals: [
       { name: "file", required: true, description: "세션 JSONL 파일 경로" },
@@ -134,14 +135,14 @@ export const COMMANDS: readonly CommandDescriptor[] = [
         required: false,
         default: null,
         description:
-          "이 시각(ISO8601, 포함) 이후에 발생한 모든 수술을 되돌린다",
+          "이 시각(ISO8601, 포함) 이후의 수술 중 아직 되돌리지 않은 것을 모두 되돌린다",
       },
       {
         name: "commit",
         type: "boolean",
         required: false,
         default: false,
-        description: "실제로 파일을 복원한다. 없으면 dry-run",
+        description: "실제로 파일을 수정한다. 없으면 dry-run",
       },
       {
         name: "json",

@@ -26,28 +26,22 @@ const entries: SurgeryLogEntry[] = [
 ];
 
 test("selectRevertTargets: --last은 마지막 항목 하나만 고른다", () => {
-  const { targetEntries, restoreFromBackup } = selectRevertTargets(
-    entries,
-    "last",
-  );
+  const targetEntries = selectRevertTargets(entries, "last");
   assert.equal(targetEntries.length, 1);
   assert.equal(targetEntries[0]!.reason, "두 번째 수술");
-  assert.equal(restoreFromBackup, "/tmp/a.bak.2");
 });
 
-test("selectRevertTargets: --to는 그 시각 이후 모든 항목을 고르고 가장 이른 백업으로 복원한다", () => {
-  const { targetEntries, restoreFromBackup } = selectRevertTargets(entries, {
+test("selectRevertTargets: --to는 그 시각 이후 모든 항목을 고른다", () => {
+  const targetEntries = selectRevertTargets(entries, {
     to: "2026-01-01T00:00:01.500Z",
   });
   assert.equal(targetEntries.length, 1);
   assert.equal(targetEntries[0]!.reason, "두 번째 수술");
-  assert.equal(restoreFromBackup, "/tmp/a.bak.2");
 
   const both = selectRevertTargets(entries, {
     to: "2026-01-01T00:00:00.000Z",
   });
-  assert.equal(both.targetEntries.length, 2);
-  assert.equal(both.restoreFromBackup, "/tmp/a.bak.1");
+  assert.equal(both.length, 2);
 });
 
 test("selectRevertTargets: --to가 로그의 모든 항목보다 이르면(사실은 늦으면) 오류", () => {
