@@ -94,6 +94,19 @@ export function sessionSubline(
   return parts.join(" · ");
 }
 
+/**
+ * 세션을 여는 주소(목록 항목이 쓰는 것과 같다). 목록에 없거나 읽지 못한 세션이면 null이다 —
+ * 열 수 없는 id로 주소를 바꾸면 목록 화면이 다시 그려져 검색 결과만 지워진다.
+ */
+export function sessionHref(
+  sessionId: string,
+  sessions: readonly Pick<SessionSummary, "id" | "status">[],
+): string | null {
+  const session = sessions.find((s) => s.id === sessionId);
+  if (session === undefined || session.status === "failed") return null;
+  return `#session/${encodeURIComponent(sessionId)}`;
+}
+
 /** 리터럴 부분 문자열 비교(대소문자 무시) — 정규식으로 해석하지 않는다. */
 export function matchesQuery(label: string, query: string): boolean {
   return label.toLowerCase().includes(query.toLowerCase());

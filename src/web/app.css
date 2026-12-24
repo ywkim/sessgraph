@@ -750,6 +750,16 @@ button.copy {
   color: var(--muted);
 }
 
+/* 열 수 있는 세션의 제목은 링크다. 세로 flex가 줄 전체로 늘이지 않게 해 글자만 눌린다 */
+a.search-heading {
+  align-self: flex-start;
+  text-underline-offset: 2px;
+}
+
+a.search-heading:hover {
+  color: var(--fg);
+}
+
 /* 등급 표시 — 대화/도구/기타 (Spec "화면") */
 .search-tier {
   font-size: var(--font-meta);
