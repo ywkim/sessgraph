@@ -32,6 +32,7 @@ import {
   formatTime,
   escapeHtml,
   sortByRecency,
+  sessionHref,
   sessionSubline,
   matchesQuery,
 } from "./format.js";
@@ -1075,10 +1076,15 @@ function renderMultiSessionResults(result: SearchResponse): void {
     const rank = i + 1;
     const box = document.createElement("div");
     box.className = "search-result";
-    const heading = Object.assign(document.createElement("div"), {
-      className: "search-heading",
-      textContent: sessionName(hits.sessionId),
-    });
+    // 목록에서 열 수 있는 세션이면 제목이 그 세션을 여는 링크다 (Spec "화면")
+    const href = sessionHref(hits.sessionId, knownSessions);
+    const heading = Object.assign(
+      document.createElement(href === null ? "div" : "a"),
+      { className: "search-heading", textContent: sessionName(hits.sessionId) },
+    );
+    if (heading instanceof HTMLAnchorElement && href !== null) {
+      heading.href = href;
+    }
     if (hits.matchCount > hits.matches.length) {
       heading.append(countNote(hits.matchCount, hits.matches.length));
     }

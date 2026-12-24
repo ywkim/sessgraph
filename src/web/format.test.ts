@@ -6,6 +6,7 @@ import {
   formatTime,
   escapeHtml,
   sortByRecency,
+  sessionHref,
   sessionSubline,
   matchesQuery,
 } from "./format.js";
@@ -115,6 +116,17 @@ test("matchesQuery: 대소문자 무시 리터럴 비교, 정규식 문자는 �
 test("matchesQuery: label과 title을 이은 문자열에서 제목으로도 찾는다", () => {
   assert.equal(matchesQuery("proj/a.jsonl\n결제 오류 수정", "결제"), true);
   assert.equal(matchesQuery("proj/a.jsonl\n", "결제"), false);
+});
+
+test("sessionHref: 목록에서 열 수 있는 세션만 목록 항목과 같은 주소를 준다", () => {
+  const sessions = [
+    { id: "a/b c", status: "unread" as const },
+    { id: "bad", status: "failed" as const },
+  ];
+  assert.equal(sessionHref("a/b c", sessions), "#session/a%2Fb%20c");
+  // 읽지 못한 세션과 목록에 없는 세션은 눌러도 열 수 없으므로 링크로 만들지 않는다
+  assert.equal(sessionHref("bad", sessions), null);
+  assert.equal(sessionHref("unknown", sessions), null);
 });
 
 const base = {
