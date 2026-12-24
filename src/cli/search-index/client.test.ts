@@ -10,8 +10,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, it } from "node:test";
+import { Worker } from "node:worker_threads";
 
+import { NO_FILTERS } from "../../core/search-filters.js";
 import { SearchIndexClient, SearchIndexError } from "./client.js";
+import type { SearchReply } from "./protocol.js";
 
 const dir = mkdtempSync(path.join(tmpdir(), "search-client-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -143,6 +146,56 @@ describe("SearchIndexClient", () => {
       );
     } finally {
       await client.close();
+    }
+  });
+
+  it("앞 요청 뒤에 선 검색은 기다린 시간을 그 요청의 종류로 싣고, 기다리지 않은 검색은 빈 객체를 싣는다", async () => {
+    const a = path.join(dir, "queued.jsonl");
+    writeFileSync(a, line("needle", "2026-01-01T00:00:00Z"));
+    const client = new SearchIndexClient({
+      cacheDir: path.join(dir, "cache-queued"),
+      paths: [a],
+      idleRefreshMs: 0,
+    });
+    try {
+      await untilReady(client);
+      // 앞 검색이 ms로 잡히도록 그 검색이 동기화할 내용을 넉넉히 덧붙인다
+      const filler = (_: unknown, i: number) =>
+        line(`filler ${i}`, "2026-01-02T00:00:00Z");
+      appendFileSync(a, Array.from({ length: 20_000 }, filler).join(""));
+      const sent = Date.now();
+      const [all, one] = await Promise.all([
+        client.searchAll("needle"),
+        client.searchOne("needle", a),
+      ]);
+      const elapsed = Date.now() - sent;
+      assert.deepEqual(all.queuedBehind, {});
+      assert.deepEqual(Object.keys(one.queuedBehind ?? {}), ["all"]);
+      const behindAll = one.queuedBehind?.all ?? 0;
+      assert.ok(behindAll > 0 && behindAll <= elapsed);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("보낸 시각이 없는 요청에도 답하고 기다린 시간은 싣지 않는다", async () => {
+    const worker = new Worker(new URL("./worker.js", import.meta.url), {
+      workerData: { cacheDir: path.join(dir, "cache-unsent"), paths: [] },
+    });
+    try {
+      const reply = await new Promise<SearchReply>((resolve, reject) => {
+        worker.once("message", resolve).once("error", reject);
+        worker.postMessage({
+          id: 1,
+          kind: "all",
+          query: "x",
+          filters: NO_FILTERS,
+        });
+      });
+      assert.ok("result" in reply && reply.result.kind === "all");
+      assert.equal(reply.result.queuedBehind, undefined);
+    } finally {
+      await worker.terminate();
     }
   });
 

@@ -555,7 +555,9 @@ test("serve: 검색과 결과에서 누른 귀속 요청을 검색 기록에 남
         await fetch(`${base}/api/search?q=needle`)
       ).json()) as SearchResponse;
       const idB = sessionIdOf(b);
-      await fetch(`${base}/api/session/${idB}/search?q=two`);
+      const one: unknown = await (
+        await fetch(`${base}/api/session/${idB}/search?q=two`)
+      ).json();
       await fetch(
         `${base}/api/session/${idB}/attribution?uuid=${U(2)}&q=needle&rank=2`,
       );
@@ -578,17 +580,25 @@ test("serve: 검색과 결과에서 누른 귀속 요청을 검색 기록에 남
           workerMs: number;
           syncMs: number;
           syncedFiles: number;
+          queuedBehind: Record<string, number>;
         };
         assert.ok(t.syncMs >= 0 && t.syncMs <= t.workerMs);
         assert.ok(t.workerMs <= t.durationMs);
         assert.ok(Number.isInteger(t.syncedFiles) && t.syncedFiles >= 0);
+        // 워커를 기다린 시간은 줄마다 있고, 그 합은 워커 밖에서 쓴 시간을 넘지 않는다
+        const behind = Object.values(t.queuedBehind).reduce((a, b) => a + b, 0);
+        assert.ok(behind <= t.durationMs - t.workerMs + 10);
       }
+      // 기다린 시간은 기록에만 남기고 응답에는 싣지 않는다
+      assert.ok(!("queuedBehind" in all));
+      assert.ok(!("queuedBehind" in (one as object)));
 
       const strip = ({
         durationMs: _d,
         workerMs: _w,
         syncMs: _m,
         syncedFiles: _f,
+        queuedBehind: _q,
         searchId: _s,
         ...rest
       }: Record<string, unknown>) => rest;
