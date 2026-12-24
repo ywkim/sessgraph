@@ -85,8 +85,8 @@ export function SearchForm(props: SearchFormProps) {
 }
 
 export interface SearchFormHandle {
-  /** 종류를 켠다. 검색어가 있으면 다시 찾는다. */
-  enableTiers(tiers: readonly Tier[]): void;
+  /** 종류를 켜고 `query`로 다시 찾는다. */
+  enableTiers(tiers: readonly Tier[], query: string): void;
   /** 검색어를 바꾸고 다시 찾는다. */
   searchFor(query: string): void;
 }
@@ -123,7 +123,8 @@ export function mountSearchForm(
   draw();
 
   return {
-    enableTiers: (tiers) => update(withTiers(state, tiers), true),
+    enableTiers: (tiers, query) =>
+      update(withTiers(withQuery(state, query), tiers), true),
     searchFor: (query) => update(withQuery(state, query), true),
   };
 }

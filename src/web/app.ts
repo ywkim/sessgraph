@@ -50,6 +50,7 @@ import { mountDecisionPanel } from "./decision-panel.js";
 import { mountSearchForm } from "./search-form.js";
 import { installListLeaveLog } from "./list-leave-log.js";
 import { installSearchLeaveLog } from "./search-leave-log.js";
+import { createKeptResults } from "./kept-results.js";
 import { installClickLog } from "./ui-click-log.js";
 
 // 레인 렌더링 개수 상한 — 실측(scripts/measure-branch-structure.mjs)에서
@@ -176,11 +177,6 @@ function showNotice(message: string): void {
 let currentSessionId: string | null = null;
 let knownSessions: readonly SessionSummary[] = [];
 
-/**
- * 검색 요청 순번. 마지막 요청이 아닌 응답은 버린다. 세션을 열거나 목록으로
- * 돌아가면 올려서 진행 중인 응답도 버린다 (Spec "화면").
- */
-let searchSeq = 0;
 /** 전 세션 결과에서 막 누른 레코드. 그 이동의 귀속 요청에만 검색어·순위를 실어 기록한다 (Spec "검색 기록"). */
 let pendingOpen: {
   sessionId: string;
@@ -212,9 +208,6 @@ const searchForm = mountSearchForm(
   (query, input) => void runSearch(query, input),
 );
 
-/** 화면에 떠 있는 결과를 만든 검색의 조건. 결과를 눌렀을 때 귀속 요청에 싣는다. */
-let shownFilterQuery = "";
-
 class HttpError extends Error {
   constructor(
     message: string,
@@ -231,6 +224,10 @@ installClickLog(document, window, () => sessionListShownAt);
 const listLeaveLog = installListLeaveLog(document, window);
 /** 전 세션 검색 결과를 떠날 때 결과 안 스크롤 깊이를 남긴다 (화면 기록의 `search-leave`) */
 const searchLeaveLog = installSearchLeaveLog(document, window, searchResultsEl);
+const keptResults = createKeptResults<ChildNode>(
+  searchResultsEl,
+  searchLeaveLog,
+);
 
 void main();
 
@@ -302,10 +299,9 @@ function renderSessionList(sessions: readonly SessionSummary[]): void {
   currentSessionId = null;
   knownSessions = sessions;
   revealedUuid = null;
-  discardPendingSearch();
-  // 목록이 다시 그려지며 결과가 지워진다. 지우기 전에 앞 열람을 끝낸다
-  searchLeaveLog.ended("requery");
-  searchResultsEl.innerHTML = "";
+  keptResults.showList();
+  // 뒤로 가기는 세션 화면의 스크롤을 남겨, 그대로 두면 결과가 창 위로 밀린다
+  window.scrollTo(0, 0);
   summaryEl.textContent = `세션 ${sessions.length}개 (기동 시점 기준)`;
   bannerEl.hidden = true;
   clearWarnings();
@@ -377,12 +373,10 @@ async function openSession(
   currentSessionId = session.id;
   // 목록 DOM을 지우기 전에 보낸다(떠나는 순간의 깊이를 한 번 더 잰다)
   listLeaveLog.left();
-  searchLeaveLog.ended("open");
+  keptResults.openSession();
   sessionListShownAt = null;
   knownSessions = sessions;
   revealedUuid = null;
-  discardPendingSearch();
-  searchResultsEl.innerHTML = "";
   bannerEl.hidden = true;
   clearWarnings();
   timelineEl.innerHTML = `<p class="muted">읽는 중…</p>`;
@@ -859,15 +853,9 @@ function markIfTruncated(bodyEl: HTMLElement): void {
   });
 }
 
-function discardPendingSearch(): void {
-  searchSeq++;
-}
-
 /** 세션이 열려 있으면 그 안에서만, 목록 화면이면 전 세션에서 찾는다. */
 async function runSearch(query: string, input: FilterInput): Promise<void> {
-  const seq = ++searchSeq;
-  // 결과를 지우기 전에 보낸다(바뀌기 직전 결과의 깊이를 한 번 더 잰다)
-  searchLeaveLog.ended("requery");
+  const current = keptResults.begin();
   if (!query) {
     searchResultsEl.innerHTML = "";
     return;
@@ -879,6 +867,7 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
   }
   const conditions = filterQuery(input);
   searchResultsEl.innerHTML = `<p class="muted">찾는 중…</p>`;
+  keptResults.searching();
   let multiResult: SearchResponse | null = null;
   let excludedMatchCount = 0;
   try {
@@ -887,7 +876,7 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
       const result = await getJson<SessionSearchResponse>(
         `/api/session/${encodeURIComponent(sessionId)}/search?q=${encodeURIComponent(query)}${conditions}`,
       );
-      if (seq !== searchSeq) return;
+      if (!current()) return;
       excludedMatchCount = result.excludedMatchCount;
       searchResultsEl.innerHTML = "";
       searchResultsEl.append(...indexNotes(result.index));
@@ -907,21 +896,20 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
       const result = await getJson<SearchResponse>(
         `/api/search?q=${encodeURIComponent(query)}${conditions}`,
       );
-      if (seq !== searchSeq) return;
-      renderMultiSessionResults(result);
+      if (!current()) return;
+      renderMultiSessionResults(result, conditions);
       multiResult = result;
       if (result.sessions.length === 0) {
-        void showRelaxed(query, conditions, seq);
+        void showRelaxed(query, conditions, current);
       }
       // 빠진 종류의 건수는 흔한 낱말이면 본 검색보다 오래 걸려 따로 받는다
       if (describeExcluded(input, 1) !== "") {
-        void showExcluded(query, conditions, input, seq);
+        void showExcluded(query, conditions, input, current);
       }
     }
-    shownFilterQuery = conditions;
     const excludedText = describeExcluded(input, excludedMatchCount);
     if (excludedText) {
-      searchResultsEl.prepend(excludedNote(excludedText, input));
+      searchResultsEl.prepend(excludedNote(excludedText, input, query));
     }
     const line = describeFilters(input);
     if (line) {
@@ -932,12 +920,23 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
         }),
       );
     }
+    let keptNote: HTMLElement | null = null;
+    if (multiResult !== null) {
+      keptNote = Object.assign(document.createElement("p"), {
+        className: "muted search-kept",
+        hidden: true,
+        textContent: `‘${query}’ 검색 결과를 그대로 두었습니다 — ${formatTime(new Date().toISOString())}에 찾음`,
+      });
+      searchResultsEl.prepend(keptNote);
+    }
+    keptResults.settled(keptNote);
     // 결과 위에 붙는 안내가 모두 붙은 뒤에 첫 화면의 깊이를 잰다
     if (multiResult !== null && multiResult.sessions.length > 0) {
       searchLeaveLog.shown(multiResult.searchId, performance.now());
     }
   } catch (err) {
-    if (seq !== searchSeq) return;
+    if (!current()) return;
+    keptResults.settled();
     searchResultsEl.innerHTML = "";
     searchResultsEl.append(
       errorLine(`검색하지 못했습니다: ${(err as Error).message}`),
@@ -954,7 +953,7 @@ async function showExcluded(
   query: string,
   conditions: string,
   input: FilterInput,
-  seq: number,
+  current: () => boolean,
 ): Promise<void> {
   // 조건 줄은 이 함수가 시작된 뒤 맨 위에 붙으므로 이 줄은 그 아래에 놓인다
   const pending = Object.assign(document.createElement("p"), {
@@ -962,22 +961,32 @@ async function showExcluded(
     textContent: `${excludedTierNames(input)} 건수를 세는 중…`,
   });
   searchResultsEl.prepend(pending);
+  keptResults.counting(
+    pending,
+    `${excludedTierNames(input)} 건수는 확인하지 않았습니다`,
+  );
   try {
     const r = await getJson<ExcludedResponse>(
       `/api/search/excluded?q=${encodeURIComponent(query)}${conditions}`,
     );
-    if (seq !== searchSeq) return;
+    if (!current()) return;
+    keptResults.counted();
     const text = describeExcluded(input, r.excludedMatchCount);
     if (text === "") pending.remove();
-    else pending.replaceWith(excludedNote(text, input));
+    else pending.replaceWith(excludedNote(text, input, query));
   } catch {
-    if (seq !== searchSeq) return;
+    if (!current()) return;
+    keptResults.counted();
     pending.textContent = `${excludedTierNames(input)} 건수를 세지 못했습니다`;
   }
 }
 
 /** 종류 조건 때문에 빠진 매치가 있다는 안내와, 그 종류를 켜서 다시 찾는 버튼. */
-function excludedNote(text: string, input: FilterInput): HTMLElement {
+function excludedNote(
+  text: string,
+  input: FilterInput,
+  query: string,
+): HTMLElement {
   const note = Object.assign(document.createElement("p"), {
     className: "muted search-excluded",
   });
@@ -987,7 +996,8 @@ function excludedNote(text: string, input: FilterInput): HTMLElement {
     textContent: "함께 보기",
   });
   button.addEventListener("click", () => {
-    searchForm.enableTiers(excludedTiers(input));
+    // 남겨 둔 결과에서 누를 수 있어, 입력칸이 아니라 이 결과의 검색어로 다시 찾는다
+    searchForm.enableTiers(excludedTiers(input), query);
   });
   note.append(button);
   return note;
@@ -1019,7 +1029,10 @@ function indexNotes(index: IndexStatus): HTMLElement[] {
   return notes;
 }
 
-function renderMultiSessionResults(result: SearchResponse): void {
+function renderMultiSessionResults(
+  result: SearchResponse,
+  filterConditions: string,
+): void {
   searchResultsEl.innerHTML = "";
   searchResultsEl.append(...indexNotes(result.index));
   if (result.sessions.length === 0) {
@@ -1100,7 +1113,7 @@ function renderMultiSessionResults(result: SearchResponse): void {
             uuid,
             query: result.query,
             rank,
-            filterQuery: shownFilterQuery,
+            filterQuery: filterConditions,
             searchId: result.searchId,
           };
           const hash = `#session/${encodeURIComponent(hits.sessionId)}/uuid/${encodeURIComponent(uuid)}`;
@@ -1245,13 +1258,13 @@ function renderMatches(
 async function showRelaxed(
   query: string,
   conditions: string,
-  seq: number,
+  current: () => boolean,
 ): Promise<void> {
   try {
     const r = await getJson<RelaxedResponse>(
       `/api/search/relaxed?q=${encodeURIComponent(query)}${conditions}`,
     );
-    if (seq !== searchSeq || r.relaxed.length === 0) return;
+    if (!current() || r.relaxed.length === 0) return;
     searchResultsEl.append(relaxedNote(r.relaxed));
   } catch {
     // 덧붙이는 안내라 실패해도 "찾지 못했습니다"는 그대로 둔다
