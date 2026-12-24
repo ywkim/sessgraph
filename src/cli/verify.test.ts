@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { RECALL_NOTICE } from "./reattach.js";
 import { runVerify } from "./verify.js";
 import type { CommandEnvelope, VerifyResult } from "../core/types.js";
 
@@ -63,6 +64,7 @@ test("runVerify: 진짜 세션 시작점에 연결되어 있으면 종료 코드
   }
   assert.equal(exitCode, 0);
   assert.ok(cap.logs.some((l) => l.includes("세션 시작점까지 연결")));
+  assert.ok(cap.logs.includes(RECALL_NOTICE));
 });
 
 test("runVerify: 컴팩트 경계에서 끊긴 경우도 종료 코드 0", () => {
@@ -82,6 +84,7 @@ test("runVerify: 컴팩트 경계에서 끊긴 경우도 종료 코드 0", () =>
   }
   assert.equal(exitCode, 0);
   assert.ok(cap.logs.some((l) => l.includes("아직 이전 조각과 끊겨")));
+  assert.ok(!cap.logs.includes(RECALL_NOTICE));
 });
 
 test("runVerify --json: 봉투에 VerifyResult가 그대로 담긴다", () => {
@@ -101,6 +104,7 @@ test("runVerify --json: 봉투에 VerifyResult가 그대로 담긴다", () => {
     cap.restore();
   }
   assert.equal(exitCode, 0);
+  assert.equal(cap.logs.length, 0);
   assert.equal(cap.writes.length, 1);
   const envelope = JSON.parse(cap.writes[0]!) as CommandEnvelope<VerifyResult>;
   assert.equal(envelope.ok, true);

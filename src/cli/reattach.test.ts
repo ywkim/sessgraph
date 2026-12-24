@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { runReattach } from "./reattach.js";
+import { RECALL_NOTICE, runReattach } from "./reattach.js";
 import type { CommandEnvelope } from "../core/types.js";
 import type { ReattachResult } from "../core/types.js";
 
@@ -96,6 +96,7 @@ test("runReattach: dry-run은 파일을 건드리지 않는다", async () => {
   assert.equal(readFileSync(filePath, "utf8"), originalContent);
   assert.ok(!existsSync(`${filePath}.surgery.log`));
   assert.ok(cap.logs.some((l) => l.includes("dry-run")));
+  assert.ok(cap.logs.includes(RECALL_NOTICE));
 
   rmSync(dir, { recursive: true, force: true });
 });
@@ -127,6 +128,7 @@ test("runReattach: --commit은 대상 줄의 parentUuid만 바꾸고 나머지�
   }
 
   assert.equal(exitCode, 0);
+  assert.ok(cap.logs.includes(RECALL_NOTICE));
 
   const newLines = readFileSync(filePath, "utf8").trimEnd().split("\n");
   assert.equal(newLines.length, originalLines.length);
@@ -286,6 +288,7 @@ test("runReattach: --json dry-run은 committed: false를 담고 파일을 건드
   }
 
   assert.equal(exitCode, 0);
+  assert.equal(cap.logs.length, 0);
   assert.equal(readFileSync(filePath, "utf8"), originalContent);
 
   const envelope = JSON.parse(
@@ -395,3 +398,27 @@ for (const end of ["", "\n"]) {
     rmSync(dir, { recursive: true, force: true });
   });
 }
+
+test("runReattach: 이미 연결되어 있으면 회상 안내를 내지 않는다", async () => {
+  const cap = captureConsole();
+  let exitCode: number;
+  try {
+    exitCode = await runReattach(
+      [
+        path.join(fixturesDir, "minimal-chain.anon.jsonl"),
+        "--uuid",
+        "00000000-0000-4000-8000-000000000003",
+        "--parent",
+        "00000000-0000-4000-8000-000000000002",
+        "--reason",
+        "테스트",
+      ],
+      cap.write,
+    );
+  } finally {
+    cap.restore();
+  }
+
+  assert.equal(exitCode, 0);
+  assert.deepEqual(cap.logs, ["이미 연결되어 있습니다. 변경 사항 없음"]);
+});
