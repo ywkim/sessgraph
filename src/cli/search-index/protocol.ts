@@ -13,7 +13,12 @@ export interface WorkerInit {
   readonly idleRefreshMs?: number;
 }
 
-export type SearchRequest =
+export type SearchRequest = SearchRequestBody & {
+  /** 메인 스레드가 보낸 시각(`Date.now()`). 워커가 이 요청이 줄 선 동안 하던 일을 가리는 데 쓴다 */
+  readonly sentAt?: number;
+};
+
+type SearchRequestBody =
   | {
       readonly id: number;
       readonly kind: "all";
@@ -79,6 +84,8 @@ export type SearchResult =
       /** 질의 앞에서 바뀐 파일을 가려 동기화하는 데 쓴 시간(지문 확인 포함)과 동기화한 파일 수 */
       readonly syncMs: number;
       readonly syncedFiles: number;
+      /** 이 검색이 워커를 기다리는 동안 워커가 하던 일의 종류별 ms. 요청에 보낸 시각이 없으면 없다 */
+      readonly queuedBehind?: Readonly<Record<string, number>> | undefined;
     }
   | {
       readonly kind: "one";
@@ -90,6 +97,7 @@ export type SearchResult =
       readonly durationMs: number;
       readonly syncMs: number;
       readonly syncedFiles: number;
+      readonly queuedBehind?: Readonly<Record<string, number>> | undefined;
     };
 
 export type ExcludedResult = {

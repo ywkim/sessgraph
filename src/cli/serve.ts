@@ -387,6 +387,7 @@ export function createRequestHandler(
           workerMs: r.durationMs,
           syncMs: r.syncMs,
           syncedFiles: r.syncedFiles,
+          queuedBehind: r.queuedBehind,
           searchId,
         });
         return body;
@@ -558,6 +559,7 @@ export function createRequestHandler(
           workerMs: r.durationMs,
           syncMs: r.syncMs,
           syncedFiles: r.syncedFiles,
+          queuedBehind: r.queuedBehind,
         });
         return body;
       });

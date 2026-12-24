@@ -12,6 +12,7 @@ import type {
   SearchResult,
   WorkerInit,
 } from "./protocol.js";
+import { type Job, noteJob, queuedBehind } from "./queued-behind.js";
 import { SearchStore } from "./store.js";
 
 const init = workerData as WorkerInit;
@@ -19,6 +20,9 @@ const port = parentPort!;
 
 /** 이번 기동에서 동기화를 마친 경로와, 그때의 지문 */
 const synced = new Map<string, { ino: number; size: number } | null>();
+
+/** 이 워커가 최근에 한 일. 검색이 무엇 뒤에 줄 섰는지 가리는 데만 쓴다 (Spec "검색 기록") */
+const jobs: Job[] = [];
 
 let store: SearchStore | null = null;
 let unavailable: string | null = null;
@@ -91,12 +95,18 @@ function progress(s: SearchStore): {
   };
 }
 
-function handle(req: SearchRequest): SearchReply {
+function handle(req: SearchRequest, startedAt: number): SearchReply {
   if (store === null) {
     return {
       id: req.id,
       error: { code: "unavailable", message: unavailable ?? "알 수 없음" },
     };
+  }
+  let waited: Record<string, number> | undefined;
+  try {
+    waited = queuedBehind(jobs, req.sentAt, startedAt);
+  } catch {
+    // 장부가 실패해도 검색에는 답한다. 기다린 시간만 빠진다
   }
   const start = performance.now();
   try {
@@ -146,6 +156,7 @@ function handle(req: SearchRequest): SearchReply {
         durationMs: performance.now() - start,
         syncMs,
         syncedFiles,
+        queuedBehind: waited,
       };
     } else {
       const r = eligible.has(req.path)
@@ -160,6 +171,7 @@ function handle(req: SearchRequest): SearchReply {
         durationMs: performance.now() - start,
         syncMs,
         syncedFiles,
+        queuedBehind: waited,
       };
     }
     return { id: req.id, result };
@@ -172,7 +184,9 @@ function handle(req: SearchRequest): SearchReply {
 }
 
 port.on("message", (req: SearchRequest) => {
-  port.postMessage(handle(req));
+  const startedAt = Date.now();
+  port.postMessage(handle(req, startedAt));
+  noteJob(jobs, req.kind, startedAt);
 });
 
 /**
@@ -193,12 +207,14 @@ function background(): void {
     .sort((a, b) => b.mtime - a.mtime)
     .map(({ p }) => p);
   const step = () => {
+    const startedAt = Date.now();
     const next = queue.shift();
     if (next === undefined) {
       building = false;
       return;
     }
     if (!synced.has(next)) syncPath(s, next);
+    noteJob(jobs, "background", startedAt);
     setImmediate(step);
   };
   setImmediate(step);
@@ -223,9 +239,11 @@ function idle(): void {
   const round = () => {
     const queue = building ? [] : [...synced.keys()];
     const step = () => {
+      const startedAt = Date.now();
       for (;;) {
         const next = queue.shift();
         if (next === undefined) {
+          noteJob(jobs, "idle", startedAt);
           setTimeout(round, every);
           return;
         }
@@ -242,6 +260,7 @@ function idle(): void {
           queue.length = 0;
         }
         if (count > 0) {
+          noteJob(jobs, "idle", startedAt);
           setImmediate(step);
           return;
         }
