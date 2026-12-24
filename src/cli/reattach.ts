@@ -185,7 +185,7 @@ export async function runReattach(
 
 /** 부모를 이어도 재개한 모델에 앞 대화가 들어가지 않은 시험 결과. 잰 범위만 말한다. */
 export const RECALL_NOTICE =
-  "주의: Claude Code 2.1.354에서 작은 합성 세션으로 시험했을 때(2026-12-24, 수동 컴팩트, `claude -p` 재개) 부모만 이은 세션은 앞 대화를 기억하지 못했습니다. 다른 버전·조건은 시험하지 않았습니다";
+  "주의: Claude Code 2.1.354에서 작은 합성 세션으로 시험했을 때(2026-12-24, 수동 컴팩트, `claude -p` 재개) 컴팩트로 끊긴 곳을 부모만 이은 세션은 앞 대화를 기억하지 못했습니다. 다른 버전·조건은 시험하지 않았습니다";
 
 /** `ReattachValidationError`의 코드별로 실행 가능한 다음 행동을 제시한다. */
 export function nextActionsFor(code: ErrorCode): readonly string[] {

@@ -3,7 +3,7 @@ slug: 20260902-0411-verify-command
 status: Current
 related:
   prd: docs/prd/20260902-0411-verify-command.prd.md
-updated: 2026-09-02
+updated: 2026-12-24
 ---
 
 # Technical Design: `verify` 명령
@@ -42,7 +42,8 @@ sessgraph verify <file> --uuid <uuid>
 4. 인덱스의 `segments` 중 해당 uuid를 포함하는 세그먼트 하나를 찾는다 (한 uuid는 정확히 하나의 세그먼트에만 속한다 — 그래프가 트리이므로 노드는 정확히 하나의 root로 귀결됨)
 5. 결과 출력: "이 지점은 root {rootUuid}({rootSubtype})까지 {nodeCount}개 노드로 연결되어 있습니다"
 6. `rootSubtype === "compact_boundary"`면 추가 경고: "이 root는 컴팩트 경계입니다 — 아직 그 이전과 끊겨 있습니다" (아직 잇지 않은 상태임을 명시)
-7. 항상 다음 문구를 덧붙인다: "연결 여부와 실제 회상 여부는 다릅니다. 재개해서 직접 확인하세요" (ADR-0002, `src/cli/CLAUDE.md` "보고 규칙")
+7. 경계가 아니면 "세션 시작점까지 연결되어 있습니다"와 `RECALL_NOTICE`(`src/cli/reattach.ts`: 부모만 이은 세션이 앞 대화를 기억하지 못한 시험 결과)를 출력한다. `verify`는 이은 세션인지 알 수 없으므로 문구가 "컴팩트로 끊긴 곳을 부모만 이은 세션"으로 대상을 밝힌다
+8. 항상 다음 문구를 덧붙인다: "연결 여부와 실제 회상 여부는 다릅니다. 재개해서 직접 확인하세요" (ADR-0002, `src/cli/CLAUDE.md` "보고 규칙")
 
 에러 처리 경로: 파일 없음 → 종료 코드 2. `--uuid` 인덱스에 없음 → 종료 코드 2. `--uuid`가 그래프에 참여하지 않는 레코드(메타데이터성) → 종료 코드 2, "이 uuid는 연결 여부를 확인할 수 있는 대상이 아닙니다" (`reattach`가 재연결 대상에서 같은 유형을 배제하는 것과 동일 기준).
 

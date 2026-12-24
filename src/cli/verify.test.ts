@@ -84,6 +84,7 @@ test("runVerify: 컴팩트 경계에서 끊긴 경우도 종료 코드 0", () =>
   }
   assert.equal(exitCode, 0);
   assert.ok(cap.logs.some((l) => l.includes("아직 이전 조각과 끊겨")));
+  assert.ok(!cap.logs.includes(RECALL_NOTICE));
 });
 
 test("runVerify --json: 봉투에 VerifyResult가 그대로 담긴다", () => {
