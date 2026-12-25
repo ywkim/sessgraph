@@ -862,6 +862,20 @@ describe("전 세션 검색의 직접 잇기", () => {
     off.close();
   });
 
+  it("내용 테이블에 열이 없으면 0건이 아니라 오류를 던진다", () => {
+    const file = session(lines());
+    const dir = cacheDir();
+    const store = SearchStore.open(dir);
+    store.sync(file);
+    // 방어 모드가 기본인 Node는 FTS5 그림자 테이블을 못 고치게 한다
+    const writable = { defensive: false } as object;
+    const db = new DatabaseSync(path.join(dir, "search-v1.sqlite"), writable);
+    db.exec("ALTER TABLE rows_content RENAME COLUMN c1 TO renamed");
+    db.close();
+    assert.throws(() => store.searchAll("alpha", new Set([file])));
+    store.close();
+  });
+
   it("1글자 낱말이 없는 전 세션 검색만 내용 테이블에서 읽는다", () => {
     const file = session(lines());
     const store = SearchStore.open(cacheDir(), { pathIndex: false });
