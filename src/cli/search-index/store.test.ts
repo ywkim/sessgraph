@@ -644,6 +644,7 @@ describe("세션 하나 검색의 경로 인덱스", () => {
     "two words",
     "École",
     "école",
+    "tool run",
     "없는낱말",
   ];
   const filterSets = [
@@ -653,6 +654,21 @@ describe("세션 하나 검색의 경로 인덱스", () => {
     {
       since: "2026-01-02T00:00:00.000Z",
       until: "2026-01-05T00:00:00.000Z",
+      tiers: ["conversation" as const],
+    },
+    {
+      since: null,
+      until: null,
+      tiers: ["conversation" as const, "tool" as const],
+    },
+    {
+      since: "2026-01-02T00:00:00.000Z",
+      until: null,
+      tiers: ["conversation" as const],
+    },
+    {
+      since: null,
+      until: "2026-01-04T00:00:00.000Z",
       tiers: ["conversation" as const],
     },
   ];
@@ -675,6 +691,40 @@ describe("세션 하나 검색의 경로 인덱스", () => {
     }
     withIndex.close();
     withoutIndex.close();
+  });
+
+  it("직접 경로에서 종류를 일부만 골라도 매치 수와 빠진 수가 손으로 센 값과 같다", () => {
+    const cache = cacheDir();
+    const file = session(lines());
+    const store = SearchStore.open(cache);
+    store.sync(file);
+    // 종류 값이 0·1·2 밖인 행은 어느 쪽에도 세지 않는다
+    const db = new DatabaseSync(path.join(cache, "search-v1.sqlite"));
+    db.prepare(
+      "INSERT INTO rows(path, tier, uuid, ts, body) VALUES (?, 7, 'odd', '2026-01-03T00:00:00.000Z', 'alpha odd')",
+    ).run(file);
+    db.close();
+    const count = (q: string, filters: SearchFilters) => {
+      const r = store.searchOne(q, file, filters);
+      return [r.matchCount, r.matches.length, r.excludedMatchCount];
+    };
+    const only = (tiers: SearchFilters["tiers"], since = false) => ({
+      since: since ? "2026-01-02T00:00:00.000Z" : null,
+      until: null,
+      tiers,
+    });
+    assert.deepEqual(count("alpha", only(["conversation"])), [4, 4, 1]);
+    assert.deepEqual(count("alpha", only(["conversation"], true)), [2, 2, 1]);
+    assert.deepEqual(count("alpha", only(["tool"])), [1, 1, 4]);
+    // 셋을 배열로 주면 빠진 것이 없다
+    assert.deepEqual(
+      count("alpha", only(["conversation", "tool", "meta"])),
+      [5, 5, 0],
+    );
+    // 고르지 않은 종류에만 매치가 있다
+    assert.deepEqual(count("tool run", only(["conversation"])), [0, 0, 1]);
+    assert.deepEqual(count("없는낱말", only(["conversation"])), [0, 0, 0]);
+    store.close();
   });
 
   it("다른 세션의 행은 섞이지 않는다", () => {
@@ -764,7 +814,9 @@ describe("세션 하나 검색의 인덱스 선택", () => {
         .map((r) => r.detail)
         .join(" | ");
     };
-    for (const filters of [conv, dated]) {
+    // 종류를 일부만 고른 검색은 종류 조건 없이 훑는다
+    const anyTier = { ...dated, tiers: null };
+    for (const filters of [conv, dated, anyTier]) {
       const text = plan(filters);
       assert.match(text, /rows_content_path/, text);
       assert.doesNotMatch(text, /extra_tier|extra_ts/, text);
