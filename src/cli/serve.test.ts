@@ -1970,3 +1970,57 @@ function rawGet(
     req.end();
   });
 }
+
+test("serve: 세션 하나 검색은 워커 응답 전에 인덱스를 만들고, 질의 중 덧붙은 매치도 귀속한다", async () => {
+  const file = sessionFile(
+    "overlap.jsonl",
+    convLine(U(1), null, "first") + "\n",
+  );
+  const registry = registerSessions([file]);
+  const entry = registry.get(sessionIdOf(file))!;
+  let builtBeforeReply = false;
+  const worker = {
+    searchOne: () =>
+      new Promise((resolve) => {
+        setImmediate(() => {
+          builtBeforeReply = entry.state !== null;
+          appendFileSync(file, convLine(U(2), U(1), "needle") + "\n");
+          resolve({
+            index: {
+              ready: true,
+              indexedSessions: 1,
+              totalSessions: 1,
+              failed: [],
+              suspect: [],
+            },
+            matchCount: 1,
+            excludedMatchCount: 0,
+            matches: [
+              {
+                tier: "conversation",
+                timestamp: null,
+                uuid: U(2),
+                excerpt: "",
+              },
+            ],
+          });
+        });
+      }),
+  } as unknown as SearchIndexClient;
+  const server = createServer(createRequestHandler(registry, worker));
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const { port } = server.address() as { port: number };
+  try {
+    const r = (await (
+      await fetch(
+        `http://127.0.0.1:${port}/api/session/${entry.id}/search?q=needle`,
+      )
+    ).json()) as SessionSearchResponse;
+    assert.equal(builtBeforeReply, true);
+    assert.equal(r.matches[0]!.attribution.kind, "segment");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
