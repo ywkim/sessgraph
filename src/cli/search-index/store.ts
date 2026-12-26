@@ -70,15 +70,53 @@ interface Hit {
 export interface SearchStoreOptions {
   /** 세션 하나 검색이 쓰는 경로 열 인덱스를 만들고 쓴다. 기본 true. 시험이 FTS 경로와 비교하려고 끈다 */
   readonly pathIndex?: boolean;
+  /** 1글자 낱말이 없는 전 세션 검색이 종류·시각·경로를 `rows_content`에서 읽는다. 기본 true. 끄면 FTS 열로 읽는다 */
+  readonly directJoin?: boolean;
 }
+
+/** `#fromWhere`가 고른 표의 열 이름. `filter*`는 조건에 쓰는 이름이다 */
+interface Columns {
+  readonly path: string;
+  readonly tier: string;
+  readonly ts: string;
+  readonly rowid: string;
+  readonly filterTs: string;
+  readonly filterTier: string;
+}
+
+const FTS_COLUMNS: Columns = {
+  path: "rows.path",
+  tier: "rows.tier",
+  ts: "rows.ts",
+  rowid: "rows.rowid",
+  filterTs: "rows.ts",
+  filterTier: "rows.tier",
+};
+
+/** `rows_content`의 열은 `rows` 선언 순서(c0..c4)다. 단항 `+`의 까닭은 `directOneWhere` */
+const CONTENT_COLUMNS: Columns = {
+  path: "c.c0",
+  tier: "c.c1",
+  ts: "c.c3",
+  rowid: "c.id",
+  filterTs: "+c.c3",
+  filterTier: "+c.c1",
+};
 
 export class SearchStore {
   readonly #db: DatabaseSync;
   /** `rows_content(c0)` 인덱스가 있어 세션 하나 검색이 그 세션의 행만 훑는다 */
   #pathIndexed = false;
 
-  private constructor(db: DatabaseSync, pathIndex: boolean) {
+  readonly #directJoin: boolean;
+
+  private constructor(
+    db: DatabaseSync,
+    pathIndex: boolean,
+    directJoin: boolean,
+  ) {
     this.#db = db;
+    this.#directJoin = directJoin;
     if (pathIndex) this.#ensurePathIndex();
   }
 
@@ -117,7 +155,7 @@ export class SearchStore {
       db = openValid(file);
     }
     // 인덱스 생성은 파일을 지우고 다시 만드는 경로 밖에서 한다
-    return new SearchStore(db, pathIndex);
+    return new SearchStore(db, pathIndex, options.directJoin ?? true);
   }
 
   close(): void {
@@ -308,10 +346,10 @@ export class SearchStore {
     const out: RelaxedSearch[] = [];
     for (const term of terms) {
       const rest = terms.filter((t) => t !== term).join(" ");
-      const { fromWhere, params } = this.#fromWhere(rest, null, filters);
+      const { fromWhere, params, col } = this.#fromWhere(rest, null, filters);
       const rows = this.#db
         .prepare(
-          `SELECT rows.path AS path FROM ${fromWhere} GROUP BY rows.path`,
+          `SELECT ${col.path} AS path FROM ${fromWhere} GROUP BY ${col.path}`,
         )
         .all(...params) as unknown as { path: string }[];
       const sessionCount = rows.filter((r) => paths.has(r.path)).length;
@@ -366,14 +404,14 @@ export class SearchStore {
         return row.n;
       }
     }
-    const { fromWhere, params } = this.#fromWhere(query, onlyPath, {
+    const { fromWhere, params, col } = this.#fromWhere(query, onlyPath, {
       ...filters,
       tiers: excluded,
     });
     // 행 수십만 건을 옮기지 않도록 경로별 개수만 가져온다
     const rows = this.#db
       .prepare(
-        `SELECT rows.path AS path, COUNT(*) AS n FROM ${fromWhere} GROUP BY rows.path`,
+        `SELECT ${col.path} AS path, COUNT(*) AS n FROM ${fromWhere} GROUP BY ${col.path}`,
       )
       .all(...params) as unknown as { path: string; n: number }[];
     let total = 0;
@@ -399,10 +437,14 @@ export class SearchStore {
           .all(...direct.params) as unknown as Hit[];
       }
     }
-    const { fromWhere, params } = this.#fromWhere(query, onlyPath, filters);
+    const { fromWhere, params, col } = this.#fromWhere(
+      query,
+      onlyPath,
+      filters,
+    );
     return this.#db
       .prepare(
-        `SELECT rows.path AS path, rows.tier AS tier, rows.ts AS ts, rows.rowid AS rowid FROM ${fromWhere}`,
+        `SELECT ${col.path} AS path, ${col.tier} AS tier, ${col.ts} AS ts, ${col.rowid} AS rowid FROM ${fromWhere}`,
       )
       .all(...params) as unknown as Hit[];
   }
@@ -424,7 +466,7 @@ export class SearchStore {
     query: string,
     onlyPath: string | null,
     filters: SearchFilters,
-  ): { fromWhere: string; params: (string | number)[] } {
+  ): { fromWhere: string; params: (string | number)[]; col: Columns } {
     const trigramPhrases: string[] = [];
     const bigramTokens: string[] = [];
     const likes: string[] = [];
@@ -435,12 +477,23 @@ export class SearchStore {
       else if (token !== null) bigramTokens.push(token);
       else likes.push(`%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
     }
+    // FTS 열 하나를 읽으면 본문까지 읽는다. 내용 테이블은 앞쪽 열만 읽으면 된다.
+    // 1글자 낱말은 본문을 어차피 읽고, 세션 하나 검색은 FTS의 경로 조건을 그대로 둔다
+    const direct =
+      this.#directJoin &&
+      onlyPath === null &&
+      likes.length === 0 &&
+      (trigramPhrases.length > 0 || bigramTokens.length > 0);
+    const col = direct ? CONTENT_COLUMNS : FTS_COLUMNS;
     // FTS5는 공백으로 이은 구(phrase)와 토큰을 모두 든 행만 돌려준다
     const params: (string | number)[] = [];
     const where: string[] = [];
     let from: string;
+    // CROSS JOIN은 MATCH를 하는 FTS 표를 바깥 반복으로 고정한다
+    const join = (fts: string) =>
+      direct ? `${fts} CROSS JOIN rows_content c ON c.id = ${fts}.rowid` : fts;
     if (trigramPhrases.length > 0) {
-      from = "rows";
+      from = join("rows");
       where.push("rows MATCH ?");
       params.push(trigramPhrases.join(" "));
       if (bigramTokens.length > 0) {
@@ -453,7 +506,9 @@ export class SearchStore {
       }
     } else if (bigramTokens.length > 0) {
       // 2글자는 보조 색인에서 토큰을 찾고 rowid로 행을 잇는다
-      from = "bigrams JOIN rows ON rows.rowid = bigrams.rowid";
+      from = direct
+        ? join("bigrams")
+        : "bigrams JOIN rows ON rows.rowid = bigrams.rowid";
       where.push("bigrams MATCH ?");
       params.push(bigramTokens.join(" "));
     } else {
@@ -467,15 +522,17 @@ export class SearchStore {
     // 세 질의 경로가 같은 조건을 붙인다. ts가 null인 행은 날짜 조건에서 빠진다
     const clauses: string[] = [];
     if (filters.since !== null) {
-      clauses.push("rows.ts >= ?");
+      clauses.push(`${col.filterTs} >= ?`);
       params.push(filters.since);
     }
     if (filters.until !== null) {
-      clauses.push("rows.ts < ?");
+      clauses.push(`${col.filterTs} < ?`);
       params.push(filters.until);
     }
     if (filters.tiers !== null) {
-      clauses.push(`rows.tier IN (${filters.tiers.map(() => "?").join(", ")})`);
+      clauses.push(
+        `${col.filterTier} IN (${filters.tiers.map(() => "?").join(", ")})`,
+      );
       params.push(...filters.tiers.map((t) => TIERS.indexOf(t)));
     }
     if (onlyPath !== null) {
@@ -483,7 +540,7 @@ export class SearchStore {
       params.push(onlyPath);
     }
     const pathClause = clauses.map((c) => ` AND ${c}`).join("");
-    return { fromWhere: `${from}${pathClause}`, params };
+    return { fromWhere: `${from}${pathClause}`, params, col };
   }
 
   #materialize(hits: readonly Hit[], query: string): StoredMatch[] {

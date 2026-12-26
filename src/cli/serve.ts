@@ -534,7 +534,11 @@ export function createRequestHandler(
       if (source === null) return;
       void respondSearch(res, search, async (client) => {
         const start = performance.now();
-        const r = await client.searchOne(q, entry.filePath, filters);
+        const pending = client.searchOne(q, entry.filePath, filters);
+        // 귀속용 인덱스를 워커 질의와 겹쳐 만든다. 질의 중에 덧붙은 레코드는
+        // attribute의 ensureFresh가 다시 읽는다
+        ensureFresh(entry);
+        const r = await pending;
         const failed: IndexStatus["failed"][number][] = [];
         const matches = attribute(entry, r.matches, failed);
         const body: SessionSearchResponse = {

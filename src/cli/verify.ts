@@ -5,6 +5,7 @@ import { buildIndexDetailed } from "../core/build-index.js";
 import { buildVerifyResult, VerifyValidationError } from "../core/verify.js";
 import type { ErrorCode } from "../core/types.js";
 import { errorEnvelope, okEnvelope, printEnvelope } from "./envelope.js";
+import { RECALL_NOTICE } from "./reattach.js";
 
 export function runVerify(
   argv: readonly string[],
@@ -78,6 +79,7 @@ export function runVerify(
         );
       } else {
         console.log("세션 시작점까지 연결되어 있습니다");
+        console.log(RECALL_NOTICE);
       }
       console.log(
         "연결 여부와 실제 회상 여부는 다릅니다. 재개해서 직접 확인하세요",

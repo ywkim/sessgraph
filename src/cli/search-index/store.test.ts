@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { after, describe, it } from "node:test";
+import { after, describe, it, mock } from "node:test";
 
 import type { SearchFilters } from "../../core/types.js";
 import {
@@ -796,5 +796,116 @@ describe("세션 하나 검색의 인덱스 선택", () => {
   it("대소문자가 있는 비ASCII 낱말은 직접 조건을 만들지 않는다", () => {
     assert.equal(directOneWhere("École", "/x", conv), null);
     assert.ok(directOneWhere("한 발 읽", "/x", conv));
+  });
+});
+
+describe("전 세션 검색의 직접 잇기", () => {
+  const lines = () => [
+    user("alpha beta 영상통화 대기", "2026-01-01T00:00:00Z", "d1"),
+    user("alpha 대기 시간 없음", null, "d2"),
+    user("secret manager alpha", "2026-01-03T00:00:00Z", "d3"),
+    toolUse("alpha beta 대기 tool", "2026-01-04T00:00:00Z"),
+  ];
+  const queries = [
+    "alpha",
+    "대기",
+    "alpha 대기",
+    "alpha beta",
+    '"secret manager"',
+    "alpha 음",
+    "음",
+    "없는낱말 alpha",
+  ];
+  const base = { since: null, until: null, tiers: null };
+  const since = "2026-01-02T00:00:00.000Z";
+  const until = "2026-01-04T00:00:00.000Z";
+  const filterSets: SearchFilters[] = [
+    base,
+    { ...base, tiers: ["conversation"] },
+    { ...base, tiers: ["conversation", "tool"] },
+    { ...base, since },
+    { ...base, until },
+    { since, until, tiers: ["conversation"] },
+  ];
+
+  it("FTS 열로 읽는 검색과 매치·제외 건수·낱말 빼기 결과가 같다", () => {
+    const mine = session(lines());
+    const unregistered = session(lines());
+    const on = SearchStore.open(cacheDir());
+    const off = SearchStore.open(cacheDir(), { directJoin: false });
+    for (const store of [on, off]) {
+      store.sync(mine);
+      store.sync(unregistered);
+    }
+    const paths = new Set([mine]);
+    let found = 0;
+    for (const q of queries) {
+      for (const filters of filterSets) {
+        const label = `${q} ${JSON.stringify(filters)}`;
+        const a = on.searchAll(q, paths, filters);
+        assert.deepEqual(a, off.searchAll(q, paths, filters), label);
+        assert.equal(
+          on.excludedAll(q, paths, filters),
+          off.excludedAll(q, paths, filters),
+          label,
+        );
+        assert.deepEqual(
+          on.relaxedAll(q, paths, filters),
+          off.relaxedAll(q, paths, filters),
+          label,
+        );
+        found += a.sessions.length;
+      }
+    }
+    assert.ok(found > 0);
+    on.close();
+    off.close();
+  });
+
+  it("내용 테이블에 열이 없으면 0건이 아니라 오류를 던진다", () => {
+    const file = session(lines());
+    const dir = cacheDir();
+    const store = SearchStore.open(dir);
+    store.sync(file);
+    // 방어 모드가 기본인 Node는 FTS5 그림자 테이블을 못 고치게 한다
+    const writable = { defensive: false } as object;
+    const db = new DatabaseSync(path.join(dir, "search-v1.sqlite"), writable);
+    db.exec("ALTER TABLE rows_content RENAME COLUMN c1 TO renamed");
+    db.close();
+    assert.throws(() => store.searchAll("alpha", new Set([file])));
+    store.close();
+  });
+
+  it("1글자 낱말이 없는 전 세션 검색만 내용 테이블에서 읽는다", () => {
+    const file = session(lines());
+    const store = SearchStore.open(cacheDir(), { pathIndex: false });
+    store.sync(file);
+    const prepare = mock.method(DatabaseSync.prototype, "prepare");
+    const usesContent = (run: () => unknown) => {
+      prepare.mock.resetCalls();
+      run();
+      return prepare.mock.calls.some((c) =>
+        String(c.arguments[0]).includes("rows_content"),
+      );
+    };
+    const paths = new Set([file]);
+    assert.equal(
+      usesContent(() => store.searchAll("alpha", paths)),
+      true,
+    );
+    assert.equal(
+      usesContent(() => store.searchAll("대기", paths)),
+      true,
+    );
+    assert.equal(
+      usesContent(() => store.searchAll("alpha 음", paths)),
+      false,
+    );
+    assert.equal(
+      usesContent(() => store.searchOne("alpha", file)),
+      false,
+    );
+    prepare.mock.restore();
+    store.close();
   });
 });

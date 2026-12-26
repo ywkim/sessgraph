@@ -192,9 +192,18 @@ export interface SurgeryLogEntry {
   readonly backupPath: string;
 }
 
+export interface ParentRestore {
+  readonly uuid: string;
+  readonly from: string;
+  readonly to: string | null;
+}
+
 export interface RevertPlan {
   readonly targetEntries: readonly SurgeryLogEntry[];
-  readonly restoreFromBackup: string;
+  /** 줄마다 한 번에 바꿀 부모. 같은 줄을 여러 번 수술했으면 가장 이른 수술 전 값이다 */
+  readonly restores: readonly ParentRestore[];
+  /** 첫 대상 수술 뒤 시각을 가진 대화 기록 수. uuid나 시각이 없는 줄은 세지 않지만 그대로 남는다 */
+  readonly laterRecordCount: number;
   readonly expectedChainLength: number;
 }
 

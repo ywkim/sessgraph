@@ -6,7 +6,7 @@ import type { IndexResult, NodeIndex, Segment } from "./types.js";
  * 조회만 한다 (docs/spec/20260902-0411-verify-command.spec.md "데이터 모델").
  *
  * `inspect`가 이미 계산한 세그먼트 목록을 재사용하는 것이 핵심이다 —
- * `verify`뿐 아니라 `reattach`의 체인 길이 계산, `revert`의 복원 검증도
+ * `verify`뿐 아니라 `reattach`의 체인 길이 계산도
  * 이 함수를 공유해 같은 계산이 두 곳에서 따로 구현되는 것을 막는다
  * (docs/design/20260902-0411-verify-command.tdd.md "적용하는 기존 ADR" ADR-0004).
  *

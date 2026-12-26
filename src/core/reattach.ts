@@ -108,18 +108,10 @@ export function buildReattachPlan(
     };
   }
 
-  const childrenByParent = new Map<string, string[]>();
-  for (const node of nodes.values()) {
-    if (node.parentUuid === null) continue;
-    const siblings = childrenByParent.get(node.parentUuid);
-    if (siblings) siblings.push(node.uuid);
-    else childrenByParent.set(node.parentUuid, [node.uuid]);
-  }
-  const subtreeSize = countSubtree(uuid, childrenByParent);
-
   const beforeChainLength = segmentNodeCountContaining(index, nodes, uuid);
   const afterChainLength =
-    segmentNodeCountContaining(index, nodes, parent) + subtreeSize;
+    segmentNodeCountContaining(index, nodes, parent) +
+    countSubtree(uuid, nodes);
 
   return {
     targetUuid: uuid,
@@ -131,19 +123,28 @@ export function buildReattachPlan(
   };
 }
 
-function countSubtree(
+/** uuid와 그 자손의 노드 수. */
+export function countSubtree(
   uuid: string,
-  childrenByParent: ReadonlyMap<string, string[]>,
+  nodes: ReadonlyMap<string, NodeIndex>,
 ): number {
-  let count = 0;
+  const childrenByParent = new Map<string, string[]>();
+  for (const node of nodes.values()) {
+    if (node.parentUuid === null) continue;
+    const siblings = childrenByParent.get(node.parentUuid);
+    if (siblings) siblings.push(node.uuid);
+    else childrenByParent.set(node.parentUuid, [node.uuid]);
+  }
+  const seen = new Set<string>();
   const stack = [uuid];
   while (stack.length > 0) {
     const current = stack.pop()!;
-    count++;
+    if (seen.has(current)) continue; // 파일에 순환이 있어도 끝난다
+    seen.add(current);
     const kids = childrenByParent.get(current);
     if (kids) stack.push(...kids);
   }
-  return count;
+  return seen.size;
 }
 
 /**

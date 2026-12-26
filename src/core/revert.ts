@@ -1,8 +1,9 @@
-import { findSegmentForUuid } from "./segment.js";
+import { countSubtree } from "./reattach.js";
 import type {
   ErrorCode,
   IndexResult,
   NodeIndex,
+  ParentRestore,
   RevertPlan,
   SurgeryLogEntry,
 } from "./types.js";
@@ -24,81 +25,129 @@ export class RevertValidationError extends Error {
 /** `--last` | `--to <timestamp>` 중 하나를 고른다 (Spec "Interface"). */
 export type RevertMode = "last" | { readonly to: string };
 
-/**
- * 되돌릴 대상 항목과 복원할 백업을 고른다. 파일을 읽지 않는 순수 함수 —
- * 이미 파싱된 `SurgeryLogEntry[]`만 다룬다 (Spec "데이터 모델").
- */
+/** 되돌릴 대상 항목을 고른다. 이미 되돌린 수술은 대상이 아니다 (Spec "엣지 케이스"). */
 export function selectRevertTargets(
   log: readonly SurgeryLogEntry[],
   mode: RevertMode,
-): { targetEntries: readonly SurgeryLogEntry[]; restoreFromBackup: string } {
+): readonly SurgeryLogEntry[] {
+  const last = log.at(-1);
+  if (!last) {
+    throw new RevertValidationError(
+      "되돌릴 수술 이력이 없습니다",
+      "FILE_NOT_FOUND",
+    );
+  }
   if (mode === "last") {
-    const last = log[log.length - 1];
-    if (!last) {
-      throw new RevertValidationError(
-        "되돌릴 수술 이력이 없습니다",
-        "FILE_NOT_FOUND",
-      );
-    }
-    return { targetEntries: [last], restoreFromBackup: last.backupPath };
+    if (last.kind !== "revert") return [last];
+    throw new RevertValidationError(
+      "마지막 항목이 되돌리기입니다. 더 앞의 수술은 --to로 되돌리고, 다시 이으려면 reattach를 쓰세요",
+      "NOT_REATTACHABLE",
+    );
   }
 
-  const sinceThreshold = log.filter((e) => e.timestamp >= mode.to);
-  if (sinceThreshold.length === 0) {
+  const since = log.filter((e) => e.timestamp >= mode.to);
+  if (since.length === 0) {
     throw new RevertValidationError(
       "해당 시점 이후 수술 이력이 없습니다",
       "TARGET_NOT_FOUND",
     );
   }
-
-  // kind: "revert" 항목은 대상에서 제외한다 — 되돌리기를 또 되돌리는
-  // 재귀는 다루지 않는다 (Spec "엣지 케이스").
-  const targetEntries = sinceThreshold.filter((e) => e.kind !== "revert");
-  if (targetEntries.length === 0) {
+  const reverted = new Set(log.flatMap((e) => e.revertedEntries ?? []));
+  const targets = since.filter(
+    (e) => e.kind !== "revert" && !reverted.has(e.timestamp),
+  );
+  if (targets.length === 0) {
     throw new RevertValidationError(
       "해당 구간은 이미 되돌려졌습니다",
       "NOT_REATTACHABLE",
     );
   }
-
-  const earliest = targetEntries.reduce((min, e) =>
-    e.timestamp < min.timestamp ? e : min,
-  );
-  return { targetEntries, restoreFromBackup: earliest.backupPath };
+  return targets;
 }
 
 /**
- * `expectedChainLength`까지 채운 완전한 `RevertPlan`을 계산한다.
- *
- * Spec은 시그니처를 `buildRevertPlan(surgeryLog, mode)`로 적었지만, 복원
- * 후 체인 길이는 복원될 파일 내용을 인덱싱해야만 계산할 수 있어 순수
- * 함수 하나로는 불가능하다. `restoredIndex`/`restoredNodes`(CLI가
- * `restoreFromBackup`을 먼저 식별해 그 파일을 인덱싱한 결과)를 추가
- * 인자로 받는다 — `reattach`의 `buildReattachPlan`이 같은 이유로
- * `nodes`를 추가 인자로 받은 것과 동일한 보완이다(발견된 Spec 공백을
- * 구현 시점에 보완 — 루트 CLAUDE.md "기준을 결과에 맞춰 고치지 않는다").
- *
- * 체인 길이의 기준점(anchor)은 대상 항목 중 가장 이른 시점(=
- * `restoreFromBackup`에 대응하는 항목)의 `targetUuid`다. 그 항목이
- * `kind: "revert"`라 `targetUuid`가 없으면(=이미 되돌리기 자체를 되돌리는
- * 드문 경우) 특정 지점으로 앵커링할 수 없으므로 전체 노드 수로 대신한다.
+ * 지금 파일의 노드로 되돌리기 계획을 세운다. 수술한 줄의 지금 부모가 로그와
+ * 다르면 그 사이 다른 것이 바꾼 것이므로 추측하지 않고 중단한다 (ADR-0004).
  */
 export function buildRevertPlan(
   log: readonly SurgeryLogEntry[],
   mode: RevertMode,
-  restoredIndex: IndexResult,
-  restoredNodes: ReadonlyMap<string, NodeIndex>,
+  index: IndexResult,
+  nodes: ReadonlyMap<string, NodeIndex>,
 ): RevertPlan {
-  const { targetEntries, restoreFromBackup } = selectRevertTargets(log, mode);
+  const targetEntries = selectRevertTargets(log, mode);
+  const byUuid = new Map<string, ParentRestore>();
+  for (const e of targetEntries) {
+    const uuid = e.targetUuid;
+    const stop = (why: string, code: ErrorCode): never => {
+      throw new RevertValidationError(`${why} (수술 ${e.timestamp})`, code);
+    };
+    if (!uuid || !e.newParent || e.previousParent === undefined) {
+      return stop("수술 로그에 대상이나 이전 부모가 없습니다", "SCHEMA_DRIFT");
+    }
+    const earlier = byUuid.get(uuid);
+    if (earlier && earlier.from !== e.previousParent) {
+      stop("같은 줄의 수술 이력이 이어지지 않습니다", "SCHEMA_DRIFT");
+    }
+    const to = earlier ? earlier.to : e.previousParent;
+    byUuid.set(uuid, { uuid, from: e.newParent, to });
+  }
+  const restores = [...byUuid.values()];
+  for (const { uuid, from } of restores) {
+    const stop = (why: string, code: ErrorCode): never => {
+      throw new RevertValidationError(`${why}: ${uuid}`, code);
+    };
+    const parent = nodes.get(uuid)?.parentUuid;
+    // 같은 uuid가 여러 줄이어도 수술 결과를 가진 줄이 하나면 그 줄이다
+    const duplicate = index.unresolvedDuplicates.find((d) => d.uuid === uuid);
+    const operated = duplicate?.conflictingParents.filter((p) => p === from);
+    if (operated && (operated.length !== 1 || parent !== from)) {
+      stop("수술한 줄을 하나로 정할 수 없습니다", "AMBIGUOUS_DUPLICATE");
+    }
+    if (parent === undefined) stop("수술한 줄이 없습니다", "TARGET_NOT_FOUND");
+    if (parent !== from) {
+      stop("수술한 줄의 부모가 수술 뒤 바뀌었습니다", "NOT_REATTACHABLE");
+    }
+  }
 
-  const earliest = targetEntries.reduce((min, e) =>
-    e.timestamp < min.timestamp ? e : min,
-  );
-  const anchorUuid = earliest.targetUuid;
-  const expectedChainLength =
-    anchorUuid && restoredNodes.has(anchorUuid)
-      ? findSegmentForUuid(restoredIndex, restoredNodes, anchorUuid).nodeCount
-      : restoredIndex.nodeCount;
+  const first = targetEntries[0]!;
+  const restored = withRestoredParents(nodes, restores);
+  const [root] = restores.map(({ uuid }) => rootOf(uuid, restored));
+  return {
+    targetEntries,
+    restores,
+    laterRecordCount: [...nodes.values()].filter(
+      (n) => n.timestamp !== null && n.timestamp > first.timestamp,
+    ).length,
+    expectedChainLength: countSubtree(root!, restored),
+  };
+}
 
-  return { targetEntries, restoreFromBackup, expectedChainLength };
+/** 부모를 따라 올라가 닿는 끝. 되돌린 결과에 순환이 생기면 중단한다. */
+function rootOf(uuid: string, nodes: ReadonlyMap<string, NodeIndex>): string {
+  const seen = new Set<string>();
+  for (let cursor = uuid; ;) {
+    if (seen.has(cursor)) {
+      throw new RevertValidationError(
+        `되돌리면 순환이 생겨 적용할 수 없습니다: ${uuid}`,
+        "CYCLE_DETECTED",
+      );
+    }
+    seen.add(cursor);
+    const parent = nodes.get(cursor)!.parentUuid;
+    if (parent === null || !nodes.has(parent)) return cursor;
+    cursor = parent;
+  }
+}
+
+/** 되돌린 뒤의 노드. 쓴 파일이 계획과 같은지 견주는 데도 쓴다. */
+export function withRestoredParents(
+  nodes: ReadonlyMap<string, NodeIndex>,
+  restores: readonly ParentRestore[],
+): Map<string, NodeIndex> {
+  const result = new Map(nodes);
+  for (const { uuid, to } of restores) {
+    result.set(uuid, { ...nodes.get(uuid)!, parentUuid: to });
+  }
+  return result;
 }
