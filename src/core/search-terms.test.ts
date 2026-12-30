@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { highlightSegments, searchTerms } from "./search-terms.js";
+import { highlightSegments, queryTerms, searchTerms } from "./search-terms.js";
 
 function hits(text: string, query: string): string[] {
   return highlightSegments(text, query)
@@ -103,5 +103,30 @@ describe("highlightSegments", () => {
 
   it("빈 발췌는 빈 조각 하나 없이 돌려준다", () => {
     assert.deepEqual(highlightSegments("", "a"), [{ text: "", hit: false }]);
+  });
+});
+
+describe("덜 친 마지막 글자", () => {
+  const hits = (text: string, query: string) =>
+    highlightSegments(text, query)
+      .filter((x) => x.hit)
+      .map((x) => x.text);
+
+  it("완성된 글자 뒤의 첫 자음 하나는 그 자음으로 시작하는 글자까지 찾는다", () => {
+    assert.deepEqual(hits("하늘 하나 하ㄴ 하기 하 늘", "하ㄴ"), [
+      "하늘",
+      "하나",
+      "하ㄴ",
+    ]);
+  });
+
+  it("앞도 자모이거나 끝이 모음이면 글자 그대로만 찾는다", () => {
+    for (const query of ["ㅋㅋ", "ㄹ", "페이ㅣ", "abcㄹ", "하ㄳ"]) {
+      assert.equal(queryTerms(query)[0]!.partial, null, query);
+    }
+  });
+
+  it("큰따옴표로 감싸면 글자 그대로만 찾는다", () => {
+    assert.deepEqual(hits("하늘 하ㄴ", '"하ㄴ"'), ["하ㄴ"]);
   });
 });

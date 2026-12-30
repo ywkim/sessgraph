@@ -17,7 +17,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { NO_FILTERS } from "../../core/search-filters.js";
-import { searchTerms } from "../../core/search-terms.js";
+import { findTerm, queryTerms, searchTerms } from "../../core/search-terms.js";
+import type { PartialTerm } from "../../core/search-terms.js";
 import { extractSearchRows, type SearchTier } from "../../core/search-text.js";
 import type { RelaxedSearch, SearchFilters } from "../../core/types.js";
 import { bigramQuery, bigramTokens } from "./bigram.js";
@@ -470,7 +471,17 @@ export class SearchStore {
     const trigramPhrases: string[] = [];
     const bigramTokens: string[] = [];
     const likes: string[] = [];
-    for (const term of searchTerms(query)) {
+    // 덜 친 마지막 글자: 2글자 색인에서 가능한 쌍을 한꺼번에 묻고, 앞부분이 2글자 이상이면
+    // 앞부분도 색인에서 찾은 뒤 본문에서 이어지는지 거른다
+    const globs: string[] = [];
+    for (const { term: typed, partial } of queryTerms(query)) {
+      let term = typed;
+      if (partial !== null) {
+        bigramTokens.push(partialBigrams(partial));
+        if (codePointLength(partial.prefix) === 1) continue;
+        term = partial.prefix;
+        globs.push(partialGlob(partial));
+      }
       const len = codePointLength(term);
       const token = len === 2 ? bigramQuery(term) : null;
       if (len >= 3) trigramPhrases.push(`"${term.replaceAll('"', '""')}"`);
@@ -502,7 +513,7 @@ export class SearchStore {
         where.push(
           "EXISTS (SELECT 1 FROM bigrams WHERE bigrams.rowid = rows.rowid AND bigrams MATCH ?)",
         );
-        params.push(bigramTokens.join(" "));
+        params.push(bigramTokens.join(" AND "));
       }
     } else if (bigramTokens.length > 0) {
       // 2글자는 보조 색인에서 토큰을 찾고 rowid로 행을 잇는다
@@ -510,13 +521,17 @@ export class SearchStore {
         ? join("bigrams")
         : "bigrams JOIN rows ON rows.rowid = bigrams.rowid";
       where.push("bigrams MATCH ?");
-      params.push(bigramTokens.join(" "));
+      params.push(bigramTokens.join(" AND "));
     } else {
       from = "rows";
     }
     for (const like of likes) {
       where.push("rows.body LIKE ? ESCAPE '\\'");
       params.push(like);
+    }
+    for (const glob of globs) {
+      where.push(`lower(${direct ? "c.c4" : "rows.body"}) GLOB ?`);
+      params.push(glob);
     }
     from = `${from} WHERE ${where.join(" AND ")}`;
     // 세 질의 경로가 같은 조건을 붙인다. ts가 null인 행은 날짜 조건에서 빠진다
@@ -709,9 +724,14 @@ export function directOneWhere(
   if (terms.some(hasCasedNonAscii)) return null;
   const where = ["c0 = ?"];
   const params: (string | number)[] = [filePath];
-  for (const term of terms) {
+  for (const { term, partial } of queryTerms(query)) {
     where.push("c4 LIKE ? ESCAPE '\\'");
-    params.push(`%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    const literal = partial?.prefix ?? term;
+    params.push(`%${literal.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    if (partial !== null) {
+      where.push("lower(c4) GLOB ?");
+      params.push(partialGlob(partial));
+    }
   }
   if (filters.since !== null) {
     where.push("+c3 >= ?");
@@ -738,6 +758,22 @@ function hasCasedNonAscii(term: string): boolean {
   return false;
 }
 
+/** 앞부분의 마지막 글자와 다음 글자 후보가 이어진 2글자 토큰들의 `OR` 식. */
+function partialBigrams({ prefix, jamo, first, last }: PartialTerm): string {
+  const before = prefix.slice(-1);
+  const tokens = [bigramQuery(before + jamo)!];
+  for (let c = first.charCodeAt(0); c <= last.charCodeAt(0); c++) {
+    tokens.push(bigramQuery(before + String.fromCharCode(c))!);
+  }
+  return `(${tokens.join(" OR ")})`;
+}
+
+/** `lower(본문)`에 거는 `GLOB` 패턴: 앞부분 뒤에 그 자음이나 그 자음으로 시작하는 음절. */
+function partialGlob({ prefix, jamo, first, last }: PartialTerm): string {
+  const literal = prefix.toLowerCase().replace(/[*?[]/g, "[$&]");
+  return `*${literal}[${first}-${last}${jamo}]*`;
+}
+
 function codePointLength(s: string): number {
   let n = 0;
   for (const _ of s) n++;
@@ -750,11 +786,11 @@ export function excerptOf(body: string, query: string): string {
   let at = -1;
   let matchLength = 0;
   if (lowered.length === body.length) {
-    for (const term of searchTerms(query)) {
-      const i = lowered.indexOf(term.toLowerCase());
+    for (const term of queryTerms(query)) {
+      const i = findTerm(lowered, term);
       if (i !== -1 && (at === -1 || i < at)) {
         at = i;
-        matchLength = term.length;
+        matchLength = term.term.length;
       }
     }
   }
