@@ -87,6 +87,13 @@ export function describeFilters(input: FilterInput): string {
   return parts.length ? `조건: ${parts.join(" · ")}` : "";
 }
 
+/** 기본값인 조건까지 모두 적은 한 줄. 입력칸의 지금 조건과 다를 수 있는 결과에 붙인다. */
+export function describeAllFilters(input: FilterInput): string {
+  const period = PERIODS.find((p) => p.value === input.period)?.label ?? "";
+  const tiers = TIER_ORDER.filter((t) => input.tiers.has(t));
+  return `기간 ${period} · 종류 ${tiers.map((t) => TIER_NAME[t]).join(", ")}`;
+}
+
 /** 체크하지 않은 종류. 없으면 빈 배열. */
 export function excludedTiers(input: FilterInput): Tier[] {
   return TIER_ORDER.filter((t) => !input.tiers.has(t));
