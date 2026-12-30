@@ -41,15 +41,6 @@ export function withTier(
   return { ...state, filters: { ...state.filters, tiers } };
 }
 
-export function withTiers(
-  state: SearchFormState,
-  add: readonly Tier[],
-): SearchFormState {
-  const tiers = new Set(state.filters.tiers);
-  for (const tier of add) tiers.add(tier);
-  return { ...state, filters: { ...state.filters, tiers } };
-}
-
 export function withPeriod(
   state: SearchFormState,
   period: Period,

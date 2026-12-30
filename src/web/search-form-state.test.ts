@@ -6,7 +6,6 @@ import {
   withPeriod,
   withQuery,
   withTier,
-  withTiers,
 } from "./search-form-state.js";
 
 test("처음에는 대화만 켜져 있고 기간은 전체다", () => {
@@ -23,11 +22,6 @@ test("종류를 켜고 끄면 새 상태를 돌려주고 원래 상태는 그대
   assert.deepEqual([...before.filters.tiers], ["conversation"]);
   const off = withTier(on, "conversation", false);
   assert.deepEqual([...off.filters.tiers], ["tool"]);
-});
-
-test("withTiers는 이미 켜진 종류를 겹쳐 넣지 않는다", () => {
-  const state = withTiers(initialSearchForm(), ["conversation", "meta"]);
-  assert.deepEqual([...state.filters.tiers].sort(), ["conversation", "meta"]);
 });
 
 test("기간을 바꿔도 종류와 검색어는 유지된다", () => {

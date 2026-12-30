@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  describeAllFilters,
   describeExcluded,
   excludedTierNames,
   describeFilters,
@@ -97,4 +98,18 @@ describe("describeExcluded", () => {
     assert.equal(describeExcluded(input(["conversation"]), 0), "");
     assert.equal(describeExcluded(input(), 5), "");
   });
+});
+
+it("describeAllFilters는 기본값인 조건도 적는다", () => {
+  assert.equal(
+    describeAllFilters({ tiers: new Set(["conversation"]), period: "all" }),
+    "기간 전체 · 종류 대화",
+  );
+  assert.equal(
+    describeAllFilters({
+      tiers: new Set(["tool", "conversation"]),
+      period: "7d",
+    }),
+    "기간 최근 7일 · 종류 대화, 도구",
+  );
 });
