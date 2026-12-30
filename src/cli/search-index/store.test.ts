@@ -961,3 +961,51 @@ describe("전 세션 검색의 직접 잇기", () => {
     store.close();
   });
 });
+
+describe("덜 친 마지막 글자", () => {
+  const texts = [
+    "글을 하늘에 두었다",
+    "하나만 간 것",
+    "하ㄴ 이라고 쳤다",
+    "하기 계획",
+    "하 늘 은 띄어 썼다",
+    "내려 두었다가 다시 하늘",
+    "abc*[하늘",
+  ];
+  const lines = texts.map((t, i) =>
+    user(t, `2026-01-01T00:00:0${i}Z`, `u${i}`),
+  );
+  const cases: [string, string[]][] = [
+    ["하ㄴ", ["u0", "u1", "u2", "u5", "u6"]],
+    ["두었ㄷ", ["u0", "u5"]],
+    ["두었ㅇ", []],
+    ["다시 하ㄴ", ["u5"]],
+    ["글을 하ㄴ", ["u0"]],
+    ["내려 두었다가 다시 하ㄴ", ["u5"]],
+    ['"하ㄴ"', ["u2"]],
+    ["abc*[하ㄴ", ["u6"]],
+  ];
+
+  for (const directJoin of [true, false]) {
+    it(`세션 하나와 전 세션이 같은 행을 찾는다 (직접 잇기 ${directJoin})`, () => {
+      const store = SearchStore.open(cacheDir(), { directJoin });
+      const f = session(lines);
+      store.sync(f);
+      for (const [query, expected] of cases) {
+        const one = store.searchOne(query, f);
+        assert.deepEqual(
+          one.matches.map((m) => m.uuid).sort(),
+          expected,
+          query,
+        );
+        const all = store.searchAll(query, new Set([f]));
+        assert.deepEqual(
+          all.sessions.flatMap((x) => x.matches.map((m) => m.uuid)).sort(),
+          expected,
+          query,
+        );
+      }
+      store.close();
+    });
+  }
+});
