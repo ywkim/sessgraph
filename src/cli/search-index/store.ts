@@ -369,11 +369,42 @@ export class SearchStore {
     readonly matches: StoredMatch[];
     readonly excludedMatchCount: number;
   } {
-    const hits = this.#match(query, filePath, filters);
+    // 직접 질의에서 종류를 일부만 골랐으면 본문을 한 번만 훑는다. 종류 조건 없는 매치를
+    // SQLite 안에 만들어 두고 고른 행과 빠진 수를 읽어, 빠진 종류의 행은 JS로 오지 않는다.
+    const selected = filters.tiers ?? TIERS;
+    const excluded = TIERS.filter((t) => !selected.includes(t));
+    const direct =
+      excluded.length > 0
+        ? this.#directOne(query, filePath, { ...filters, tiers: null })
+        : null;
+    let hits: Hit[] = [];
+    let excludedMatchCount = 0;
+    if (direct === null) {
+      hits = this.#match(query, filePath, filters);
+      excludedMatchCount = this.#excludedCount(query, filePath, filters, null);
+    } else {
+      const marks = (list: readonly unknown[]) => list.map(() => "?").join();
+      const rows = this.#db
+        .prepare(
+          `WITH m AS MATERIALIZED (SELECT c1 AS tier, c3 AS ts, id FROM rows_content WHERE ${direct.where})
+           SELECT ? AS path, tier, ts, id AS rowid, NULL AS excluded FROM m WHERE tier IN (${marks(selected)})
+           UNION ALL
+           SELECT NULL, NULL, NULL, NULL, COUNT(*) FROM m WHERE tier IN (${marks(excluded)})`,
+        )
+        .all(
+          ...direct.params,
+          filePath,
+          ...[...selected, ...excluded].map((t) => TIERS.indexOf(t)),
+        ) as unknown as (Hit & { excluded: number | null })[];
+      for (const row of rows) {
+        if (row.excluded === null) hits.push(row);
+        else excludedMatchCount = row.excluded;
+      }
+    }
     hits.sort(compareHits);
     return {
       matchCount: hits.length,
-      excludedMatchCount: this.#excludedCount(query, filePath, filters, null),
+      excludedMatchCount,
       matches: this.#materialize(hits.slice(0, SESSION_MATCH_LIMIT), query),
     };
   }
@@ -391,20 +422,6 @@ export class SearchStore {
     if (filters.tiers === null) return 0;
     const excluded = TIERS.filter((t) => !filters.tiers!.includes(t));
     if (excluded.length === 0) return 0;
-    if (onlyPath !== null) {
-      const direct = this.#directOne(query, onlyPath, {
-        ...filters,
-        tiers: excluded,
-      });
-      if (direct !== null) {
-        const row = this.#db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM rows_content WHERE ${direct.where}`,
-          )
-          .get(...direct.params) as { n: number };
-        return row.n;
-      }
-    }
     const { fromWhere, params, col } = this.#fromWhere(query, onlyPath, {
       ...filters,
       tiers: excluded,
