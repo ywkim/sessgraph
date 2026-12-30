@@ -117,6 +117,8 @@ export type IndexState = {
   readonly nodes: ReadonlyMap<string, NodeIndex>;
   /** 다음 갱신이 덧붙은 줄만 읽게 하는 지점. 없으면 전체를 읽는다 */
   readonly checkpoint: IndexCheckpoint | null;
+  /** 덧붙은 줄만 읽어 만든 상태인가 */
+  readonly resumed: boolean;
 };
 
 /**
@@ -133,11 +135,11 @@ export function loadIndexState(
   previous: IndexState | null = null,
 ): IndexState {
   const snapshot = snapshotOf(filePath);
-  const { index, nodes, checkpoint } = buildIndexResumable(
+  const { index, nodes, checkpoint, resumed } = buildIndexResumable(
     filePath,
     previous?.checkpoint,
   );
-  return { snapshot, index, nodes, checkpoint };
+  return { snapshot, index, nodes, checkpoint, resumed };
 }
 
 /**
@@ -270,7 +272,14 @@ function ensureFresh(
     return { state: entry.state };
   }
   try {
-    entry.state = loadIndexState(entry.filePath, entry.state);
+    const stale = entry.state;
+    entry.state = loadIndexState(entry.filePath, stale);
+    // 다시 읽은 것만 남긴다 — 이어 읽기가 실제로 걸리는지 서버 로그로 센다
+    if (stale) {
+      console.log(
+        `색인 갱신 ${entry.id} ${entry.state.resumed ? "이어" : "전체"} ${Math.round(entry.state.index.durationMs)}ms`,
+      );
+    }
     entry.failure = null;
     return { state: entry.state };
   } catch (err) {

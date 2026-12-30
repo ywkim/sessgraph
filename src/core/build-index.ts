@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { crc32 } from "node:zlib";
 
 import { COMPACT_BOUNDARY } from "./types.js";
@@ -267,7 +267,7 @@ export function buildIndexFromFile(
 ): IndexResult {
   const start = performance.now();
   const acc = new IndexAccumulator();
-  feedFile(acc, filePath);
+  withOpenFile(filePath, (fd) => feedFile(acc, fd));
   return acc.finalize(policy, start);
 }
 
@@ -282,7 +282,7 @@ export function buildIndexDetailed(
 ): { index: IndexResult; nodes: ReadonlyMap<string, NodeIndex> } {
   const start = performance.now();
   const acc = new IndexAccumulator();
-  feedFile(acc, filePath);
+  withOpenFile(filePath, (fd) => feedFile(acc, fd));
   const index = acc.finalize(policy, start);
   return { index, nodes: acc.getNodes() };
 }
@@ -307,22 +307,27 @@ export interface IndexCheckpoint {
 
 /** `[0, position.offset)`이 지점을 남긴 때와 같은 바이트인가 */
 function prefixUnchanged(
-  filePath: string,
+  fd: number,
   position: Readonly<ReadPosition>,
 ): boolean {
+  const chunk = Buffer.alloc(CHUNK_SIZE);
+  let read = 0;
+  let crc = 0;
+  while (read < position.offset) {
+    const want = Math.min(CHUNK_SIZE, position.offset - read);
+    const bytesRead = readSync(fd, chunk, 0, want, read);
+    if (bytesRead === 0) return false;
+    crc = crc32(chunk.subarray(0, bytesRead), crc);
+    read += bytesRead;
+  }
+  return crc === position.crc;
+}
+
+/** 파일을 한 번 열어 `body`에 넘긴다. 읽는 중 파일이 교체돼도 같은 파일을 읽는다 */
+function withOpenFile<T>(filePath: string, body: (fd: number) => T): T {
   const fd = openSync(filePath, "r");
   try {
-    const chunk = Buffer.alloc(CHUNK_SIZE);
-    let read = 0;
-    let crc = 0;
-    while (read < position.offset) {
-      const want = Math.min(CHUNK_SIZE, position.offset - read);
-      const bytesRead = readSync(fd, chunk, 0, want, read);
-      if (bytesRead === 0) return false;
-      crc = crc32(chunk.subarray(0, bytesRead), crc);
-      read += bytesRead;
-    }
-    return crc === position.crc;
+    return body(fd);
   } finally {
     closeSync(fd);
   }
@@ -331,7 +336,9 @@ function prefixUnchanged(
 /**
  * `buildIndexDetailed`와 같은 결과를 내되, 앞선 호출의 지점이 있고 그 뒤에
  * 줄이 덧붙기만 했으면 덧붙은 줄만 해석한다. 앞부분이 바뀌었으면 처음부터
- * 읽는다. 파일이 개행으로 끝나지 않으면 지점을 남기지 않는다(`checkpoint: null`)
+ * 읽는다. 앞부분은 CRC32로 대조한다 — 같은 inode에서 앞 줄이 바뀌고 커진 경우를
+ * inode·크기·mtime은 가리지 못하고, 마지막 몇 바이트 비교는 그 앞의 변경을
+ * 놓친다. 1.17GB를 읽어 대조하는 값은 해석에 비해 작다. 파일이 개행으로 끝나지 않으면 지점을 남기지 않는다(`checkpoint: null`)
  * — 마지막 줄이 아직 쓰이는 중일 수 있다.
  */
 export function buildIndexResumable(
@@ -345,19 +352,22 @@ export function buildIndexResumable(
   resumed: boolean;
 } {
   const start = performance.now();
-  const resumed =
-    previous !== null &&
-    !previous.spent &&
-    prefixUnchanged(filePath, previous.position);
-  // 읽다 실패하면 누적기가 반쯤 바뀌므로 읽기 전에 지점을 버린다
-  if (resumed) previous.spent = true;
-  const acc = resumed
-    ? (previous.acc as IndexAccumulator)
-    : new IndexAccumulator();
-  const position = resumed
-    ? { ...previous.position }
-    : { offset: 0, lineNo: 0, crc: 0 };
-  const complete = feedFile(acc, filePath, position);
+  const { acc, position, resumed, complete } = withOpenFile(filePath, (fd) => {
+    const resumed =
+      previous !== null &&
+      !previous.spent &&
+      prefixUnchanged(fd, previous.position);
+    // 읽다 실패하면 누적기가 반쯤 바뀌므로 읽기 전에 지점을 버린다
+    if (resumed) previous.spent = true;
+    const acc = resumed
+      ? (previous.acc as IndexAccumulator)
+      : new IndexAccumulator();
+    const position = resumed
+      ? { ...previous.position }
+      : { offset: 0, lineNo: 0, crc: 0 };
+    const complete = feedFile(acc, fd, position);
+    return { acc, position, resumed, complete };
+  });
   const index = acc.finalize(policy, start);
   return {
     index,
@@ -373,54 +383,49 @@ export function buildIndexResumable(
  */
 function feedFile(
   acc: IndexAccumulator,
-  filePath: string,
+  fd: number,
   position: ReadPosition = { offset: 0, lineNo: 0, crc: 0 },
 ): boolean {
-  const fd = openSync(filePath, "r");
-  try {
-    const fileSize = statSync(filePath).size;
-    const chunk = Buffer.alloc(CHUNK_SIZE);
-    let pending = Buffer.alloc(0);
-    let filePos = position.offset;
-    let lineStartOffset = position.offset;
-    let lineNo = position.lineNo;
+  const fileSize = fstatSync(fd).size;
+  const chunk = Buffer.alloc(CHUNK_SIZE);
+  let pending = Buffer.alloc(0);
+  let filePos = position.offset;
+  let lineStartOffset = position.offset;
+  let lineNo = position.lineNo;
 
-    while (filePos < fileSize) {
-      const bytesRead = readSync(fd, chunk, 0, CHUNK_SIZE, filePos);
-      if (bytesRead === 0) break;
-      filePos += bytesRead;
+  while (filePos < fileSize) {
+    const bytesRead = readSync(fd, chunk, 0, CHUNK_SIZE, filePos);
+    if (bytesRead === 0) break;
+    filePos += bytesRead;
 
-      // `chunk`는 매 읽기마다 덮어쓰이므로 `combined`와 그 뷰인 `pending`이
-      // 다음 읽기까지 살아남으려면 복사본이어야 한다. `pending`이 비어 있을 때
-      // `chunk`의 뷰를 그대로 쓰면 다음 `readSync`가 미완성 줄을 망가뜨린다.
-      const combined =
-        pending.length === 0
-          ? Buffer.from(chunk.subarray(0, bytesRead))
-          : Buffer.concat([pending, chunk.subarray(0, bytesRead)]);
+    // `chunk`는 매 읽기마다 덮어쓰이므로 `combined`와 그 뷰인 `pending`이
+    // 다음 읽기까지 살아남으려면 복사본이어야 한다. `pending`이 비어 있을 때
+    // `chunk`의 뷰를 그대로 쓰면 다음 `readSync`가 미완성 줄을 망가뜨린다.
+    const combined =
+      pending.length === 0
+        ? Buffer.from(chunk.subarray(0, bytesRead))
+        : Buffer.concat([pending, chunk.subarray(0, bytesRead)]);
 
-      let searchFrom = 0;
-      let newlineIndex: number;
-      while ((newlineIndex = combined.indexOf(0x0a, searchFrom)) !== -1) {
-        const lineBuf = combined.subarray(searchFrom, newlineIndex);
-        lineNo++;
-        acc.addLine(lineBuf.toString("utf8"), lineNo, lineStartOffset);
-        lineStartOffset += newlineIndex - searchFrom + 1;
-        searchFrom = newlineIndex + 1;
-      }
-      position.crc = crc32(combined.subarray(0, searchFrom), position.crc);
-      pending = combined.subarray(searchFrom);
-    }
-    position.offset = lineStartOffset;
-    position.lineNo = lineNo;
-
-    if (pending.length > 0) {
+    let searchFrom = 0;
+    let newlineIndex: number;
+    while ((newlineIndex = combined.indexOf(0x0a, searchFrom)) !== -1) {
+      const lineBuf = combined.subarray(searchFrom, newlineIndex);
       lineNo++;
-      acc.addLine(pending.toString("utf8"), lineNo, lineStartOffset);
+      acc.addLine(lineBuf.toString("utf8"), lineNo, lineStartOffset);
+      lineStartOffset += newlineIndex - searchFrom + 1;
+      searchFrom = newlineIndex + 1;
     }
-    return pending.length === 0;
-  } finally {
-    closeSync(fd);
+    position.crc = crc32(combined.subarray(0, searchFrom), position.crc);
+    pending = combined.subarray(searchFrom);
   }
+  position.offset = lineStartOffset;
+  position.lineNo = lineNo;
+
+  if (pending.length > 0) {
+    lineNo++;
+    acc.addLine(pending.toString("utf8"), lineNo, lineStartOffset);
+  }
+  return pending.length === 0;
 }
 
 /**
