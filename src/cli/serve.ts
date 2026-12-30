@@ -10,7 +10,10 @@ import { parseArgs } from "node:util";
 
 import { readSessionMeta } from "../core/session-meta.js";
 import type { SessionMeta } from "../core/session-meta.js";
-import { buildIndexDetailed } from "../core/build-index.js";
+import {
+  buildIndexResumable,
+  type IndexCheckpoint,
+} from "../core/build-index.js";
 import { isNotfoundReason } from "../core/notfound-reasons.js";
 import { parseUiEvent } from "../core/ui-events.js";
 import { attributeOne } from "../core/search.js";
@@ -112,6 +115,10 @@ export type IndexState = {
   readonly snapshot: FileSnapshot;
   readonly index: IndexResult;
   readonly nodes: ReadonlyMap<string, NodeIndex>;
+  /** 다음 갱신이 덧붙은 줄만 읽게 하는 지점. 없으면 전체를 읽는다 */
+  readonly checkpoint: IndexCheckpoint | null;
+  /** 덧붙은 줄만 읽어 만든 상태인가 */
+  readonly resumed: boolean;
 };
 
 /**
@@ -123,10 +130,16 @@ export type IndexState = {
  * 변경 이후 지문을 baseline으로 삼아 "최신"이라고 오판하고 그 어긋남을
  * 영구히 놓친다. 먼저 찍으면 다음 요청에서 불일치로 잡혀 다시 인덱싱된다.
  */
-export function loadIndexState(filePath: string): IndexState {
+export function loadIndexState(
+  filePath: string,
+  previous: IndexState | null = null,
+): IndexState {
   const snapshot = snapshotOf(filePath);
-  const { index, nodes } = buildIndexDetailed(filePath);
-  return { snapshot, index, nodes };
+  const { index, nodes, checkpoint, resumed } = buildIndexResumable(
+    filePath,
+    previous?.checkpoint,
+  );
+  return { snapshot, index, nodes, checkpoint, resumed };
 }
 
 /**
@@ -241,7 +254,7 @@ function summaryOf(entry: SessionEntry): SessionSummary {
 /**
  * 요청 시점 세션 상태가 없거나 낡았으면 (다시) 인덱싱해 교체한다.
  *
- * `buildIndexDetailed`는 동기 함수라 Node의 단일 스레드 이벤트 루프 안에서
+ * `buildIndexResumable`은 동기 함수라 Node의 단일 스레드 이벤트 루프 안에서
  * 한 요청의 (재)인덱싱이 끝나기 전까지 다른 요청이 끼어들 수 없다 — 별도의
  * in-flight 잠금 없이도 중복 인덱싱이 생기지 않는다. 세션이 여럿이면 이
  * 성질은 동시에 "한 세션의 인덱싱이 다른 세션 요청을 그 시간만큼 막는다"는
@@ -259,7 +272,14 @@ function ensureFresh(
     return { state: entry.state };
   }
   try {
-    entry.state = loadIndexState(entry.filePath);
+    const stale = entry.state;
+    entry.state = loadIndexState(entry.filePath, stale);
+    // 다시 읽은 것만 남긴다 — 이어 읽기가 실제로 걸리는지 서버 로그로 센다
+    if (stale) {
+      console.log(
+        `색인 갱신 ${entry.id} ${entry.state.resumed ? "이어" : "전체"} ${Math.round(entry.state.index.durationMs)}ms`,
+      );
+    }
     entry.failure = null;
     return { state: entry.state };
   } catch (err) {
