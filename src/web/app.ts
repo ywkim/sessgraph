@@ -51,6 +51,7 @@ import { mountDecisionPanel } from "./decision-panel.js";
 import { mountSearchForm } from "./search-form.js";
 import { installListLeaveLog } from "./list-leave-log.js";
 import { installSearchLeaveLog } from "./search-leave-log.js";
+import { createInflightSearch } from "./inflight-search.js";
 import { createKeptResults } from "./kept-results.js";
 import { installClickLog } from "./ui-click-log.js";
 
@@ -225,6 +226,10 @@ installClickLog(document, window, () => sessionListShownAt);
 const listLeaveLog = installListLeaveLog(document, window);
 /** 전 세션 검색 결과를 떠날 때 결과 안 스크롤 깊이를 남긴다 (화면 기록의 `search-leave`) */
 const searchLeaveLog = installSearchLeaveLog(document, window, searchResultsEl);
+const inflightSearch = createInflightSearch(() => performance.now());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") inflightSearch.forget();
+});
 const keptResults = createKeptResults<ChildNode>(
   searchResultsEl,
   searchLeaveLog,
@@ -856,6 +861,8 @@ function markIfTruncated(bodyEl: HTMLElement): void {
 
 /** 세션이 열려 있으면 그 안에서만, 목록 화면이면 전 세션에서 찾는다. */
 async function runSearch(query: string, input: FilterInput): Promise<void> {
+  const key = JSON.stringify([currentSessionId, query, filterQuery(input)]);
+  if (inflightSearch.has(key)) return;
   const current = keptResults.begin();
   if (!query) {
     searchResultsEl.innerHTML = "";
@@ -870,6 +877,7 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
   searchResultsEl.innerHTML = `<p class="muted">찾는 중…</p>`;
   let multiResult: SearchResponse | null = null;
   let excludedMatchCount = 0;
+  const settle = inflightSearch.start(key, current);
   try {
     if (currentSessionId) {
       const sessionId = currentSessionId;
@@ -939,6 +947,8 @@ async function runSearch(query: string, input: FilterInput): Promise<void> {
     searchResultsEl.append(
       errorLine(`검색하지 못했습니다: ${(err as Error).message}`),
     );
+  } finally {
+    settle();
   }
 }
 
