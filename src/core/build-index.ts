@@ -1,4 +1,5 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { crc32 } from "node:zlib";
 
 import { COMPACT_BOUNDARY } from "./types.js";
 import type {
@@ -208,7 +209,8 @@ class IndexAccumulator {
       segments,
       orphans,
       unresolvedDuplicates,
-      malformedLines: this.malformedLines,
+      // 복사본이다 — 누적기를 이어 쓰면 원본 배열이 뒤의 읽기로 늘어난다
+      malformedLines: [...this.malformedLines],
       durationMs: performance.now() - start,
     };
   }
@@ -285,15 +287,103 @@ export function buildIndexDetailed(
   return { index, nodes: acc.getNodes() };
 }
 
-function feedFile(acc: IndexAccumulator, filePath: string): void {
+/** 읽어 들인 자리. `offset`까지는 개행으로 끝난 온전한 줄이다 */
+interface ReadPosition {
+  offset: number;
+  lineNo: number;
+  /** `[0, offset)`의 CRC32 */
+  crc: number;
+}
+
+/**
+ * 덧붙은 줄만 이어 읽기 위한 지점. 내용은 이 모듈만 읽는다. 한 번 이어 쓰면
+ * 누적기가 바뀌므로 다시 쓸 수 없다(`spent`).
+ */
+export interface IndexCheckpoint {
+  readonly acc: unknown;
+  readonly position: Readonly<ReadPosition>;
+  spent: boolean;
+}
+
+/** `[0, position.offset)`이 지점을 남긴 때와 같은 바이트인가 */
+function prefixUnchanged(
+  filePath: string,
+  position: Readonly<ReadPosition>,
+): boolean {
+  const fd = openSync(filePath, "r");
+  try {
+    const chunk = Buffer.alloc(CHUNK_SIZE);
+    let read = 0;
+    let crc = 0;
+    while (read < position.offset) {
+      const want = Math.min(CHUNK_SIZE, position.offset - read);
+      const bytesRead = readSync(fd, chunk, 0, want, read);
+      if (bytesRead === 0) return false;
+      crc = crc32(chunk.subarray(0, bytesRead), crc);
+      read += bytesRead;
+    }
+    return crc === position.crc;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * `buildIndexDetailed`와 같은 결과를 내되, 앞선 호출의 지점이 있고 그 뒤에
+ * 줄이 덧붙기만 했으면 덧붙은 줄만 해석한다. 앞부분이 바뀌었으면 처음부터
+ * 읽는다. 파일이 개행으로 끝나지 않으면 지점을 남기지 않는다(`checkpoint: null`)
+ * — 마지막 줄이 아직 쓰이는 중일 수 있다.
+ */
+export function buildIndexResumable(
+  filePath: string,
+  previous: IndexCheckpoint | null = null,
+  policy: DuplicatePolicy = "prefer-parent",
+): {
+  index: IndexResult;
+  nodes: ReadonlyMap<string, NodeIndex>;
+  checkpoint: IndexCheckpoint | null;
+  resumed: boolean;
+} {
+  const start = performance.now();
+  const resumed =
+    previous !== null &&
+    !previous.spent &&
+    prefixUnchanged(filePath, previous.position);
+  // 읽다 실패하면 누적기가 반쯤 바뀌므로 읽기 전에 지점을 버린다
+  if (resumed) previous.spent = true;
+  const acc = resumed
+    ? (previous.acc as IndexAccumulator)
+    : new IndexAccumulator();
+  const position = resumed
+    ? { ...previous.position }
+    : { offset: 0, lineNo: 0, crc: 0 };
+  const complete = feedFile(acc, filePath, position);
+  const index = acc.finalize(policy, start);
+  return {
+    index,
+    nodes: acc.getNodes(),
+    checkpoint: complete ? { acc, position, spent: false } : null,
+    resumed,
+  };
+}
+
+/**
+ * `position`부터 끝까지 읽어 누적하고 `position`을 마지막 개행까지 옮긴다.
+ * 파일이 개행으로 끝났으면 `true`.
+ */
+function feedFile(
+  acc: IndexAccumulator,
+  filePath: string,
+  position: ReadPosition = { offset: 0, lineNo: 0, crc: 0 },
+): boolean {
   const fd = openSync(filePath, "r");
   try {
     const fileSize = statSync(filePath).size;
     const chunk = Buffer.alloc(CHUNK_SIZE);
     let pending = Buffer.alloc(0);
-    let filePos = 0;
-    let lineStartOffset = 0;
-    let lineNo = 0;
+    let filePos = position.offset;
+    let lineStartOffset = position.offset;
+    let lineNo = position.lineNo;
 
     while (filePos < fileSize) {
       const bytesRead = readSync(fd, chunk, 0, CHUNK_SIZE, filePos);
@@ -317,13 +407,17 @@ function feedFile(acc: IndexAccumulator, filePath: string): void {
         lineStartOffset += newlineIndex - searchFrom + 1;
         searchFrom = newlineIndex + 1;
       }
+      position.crc = crc32(combined.subarray(0, searchFrom), position.crc);
       pending = combined.subarray(searchFrom);
     }
+    position.offset = lineStartOffset;
+    position.lineNo = lineNo;
 
     if (pending.length > 0) {
       lineNo++;
       acc.addLine(pending.toString("utf8"), lineNo, lineStartOffset);
     }
+    return pending.length === 0;
   } finally {
     closeSync(fd);
   }
